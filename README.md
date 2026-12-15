@@ -9,7 +9,7 @@ other by a differential test harness.
 
 ## Status
 
-Milestone M4: type checker.
+Milestone M6: bytecode VM.
 
 ## Layout
 

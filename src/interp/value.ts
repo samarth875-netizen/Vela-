@@ -1,7 +1,8 @@
 import type { FnDecl } from "../ast/ast.ts";
+import type { FunctionPrototype } from "../compiler/chunk.ts";
 import type { Env } from "./env.ts";
 
-/** Runtime values of the reference interpreter. */
+/** Runtime values of the reference interpreter and the VM. */
 export type Value =
   | IntValue
   | FloatValue
@@ -11,6 +12,7 @@ export type Value =
   | ArrayValue
   | StructValue
   | FunctionValue
+  | VmFunctionValue
   | BuiltinValue;
 
 export interface IntValue {
@@ -48,11 +50,19 @@ export interface StructValue {
   readonly fields: Map<string, Value>;
 }
 
+/** Function value of the tree-walking interpreter (closure over an Env). */
 export interface FunctionValue {
   readonly kind: "fn";
   readonly name: string;
   readonly declaration: FnDecl;
   readonly closure: Env;
+}
+
+/** Function value of the VM (a compiled prototype). */
+export interface VmFunctionValue {
+  readonly kind: "vm_fn";
+  readonly name: string;
+  readonly prototype: FunctionPrototype;
 }
 
 export interface BuiltinValue {
@@ -99,7 +109,8 @@ export function typeNameOf(value: Value): string {
     case "unit": return "unit";
     case "array": return "array";
     case "struct": return `struct ${value.typeName}`;
-    case "fn": return "function";
+    case "fn":
+    case "vm_fn": return "function";
     case "builtin": return "builtin function";
   }
 }
@@ -123,6 +134,7 @@ export function showValue(value: Value): string {
       return fields.length === 0 ? `${value.typeName} {}` : `${value.typeName} { ${fields} }`;
     }
     case "fn":
+    case "vm_fn":
       return `<fn ${value.name}>`;
     case "builtin":
       return `<builtin ${value.name}>`;
@@ -155,6 +167,7 @@ export function valuesEqual(a: Value, b: Value): boolean {
       return true;
     }
     case "fn":
+    case "vm_fn":
     case "builtin":
       return a === b;
   }

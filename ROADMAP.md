@@ -10,8 +10,8 @@ closures in the VM and a mark-sweep garbage collector.
 | M2 | Parser, AST, error recovery + tests | 5h | done |
 | M3 | Tree-walking interpreter | 4h | done |
 | M4 | Type checker and inference | 6h | done |
-| M5 | Bytecode compiler + disassembler | 6h | |
-| M6 | Stack VM | 5h | |
+| M5 | Bytecode compiler + disassembler | 6h | done |
+| M6 | Stack VM | 5h | done |
 | M7 | Differential harness + program fuzzer | 4h | |
 | M8 | Stdlib, CLI, REPL | 3h | |
 | M9 | Optimization passes (const folding, DCE, peephole) | 3h | |

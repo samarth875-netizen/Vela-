@@ -1,0 +1,385 @@
+import type {
+  BinaryOp,
+  Block,
+  Expr,
+  FnDecl,
+  LetDecl,
+  Program,
+  Stmt,
+  StructDecl,
+} from "../ast/ast.ts";
+import type { Span } from "../span.ts";
+import { error as diagnostic, type Diagnostic } from "../diagnostics.ts";
+import { type Chunk, type Constant, type FunctionPrototype, type Instruction } from "./chunk.ts";
+import { boolVal, floatVal, intVal, stringVal, UNIT, type Value } from "../interp/value.ts";
+
+export interface CompileResult {
+  readonly main: FunctionPrototype;
+  readonly diagnostics: readonly Diagnostic[];
+}
+
+export function compile(program: Program): CompileResult {
+  const compiler = new Compiler();
+  const main = compiler.compileProgram(program);
+  return { main, diagnostics: compiler.diagnostics };
+}
+
+type BinaryInstructionOp = "ADD" | "SUB" | "MUL" | "DIV" | "MOD" | "EQ" | "NEQ" | "LT" | "LE" | "GT" | "GE";
+
+const BINARY_OPCODE: Record<Exclude<BinaryOp, "and" | "or">, BinaryInstructionOp> = {
+  add: "ADD",
+  sub: "SUB",
+  mul: "MUL",
+  div: "DIV",
+  mod: "MOD",
+  eq: "EQ",
+  neq: "NEQ",
+  lt: "LT",
+  le: "LE",
+  gt: "GT",
+  ge: "GE",
+};
+
+class ChunkBuilder {
+  readonly code: Instruction[] = [];
+  readonly spans: Span[] = [];
+  readonly constants: Constant[] = [];
+  private readonly name: string;
+
+  constructor(name: string) {
+    this.name = name;
+  }
+
+  emit(instruction: Instruction, span: Span): number {
+    this.code.push(instruction);
+    this.spans.push(span);
+    return this.code.length - 1;
+  }
+
+  addConstant(constant: Constant): number {
+    this.constants.push(constant);
+    return this.constants.length - 1;
+  }
+
+  /** Points a previously emitted jump at the current end of the code. */
+  patchJump(at: number): void {
+    const instruction = this.code[at];
+    if (
+      instruction === undefined ||
+      (instruction.op !== "JUMP" && instruction.op !== "JUMP_IF_FALSE" && instruction.op !== "JUMP_IF_TRUE")
+    ) {
+      throw new Error("internal error: patchJump on a non-jump instruction");
+    }
+    instruction.target = this.code.length;
+  }
+
+  build(): Chunk {
+    return { name: this.name, code: this.code, spans: this.spans, constants: this.constants };
+  }
+}
+
+interface LocalBinding {
+  readonly slot: number;
+  readonly mutable: boolean;
+}
+
+interface Context {
+  readonly builder: ChunkBuilder;
+  readonly scopes: Map<string, LocalBinding>[];
+  nextSlot: number;
+  maxSlot: number;
+  readonly isTopLevel: boolean;
+}
+
+class Compiler {
+  readonly diagnostics: Diagnostic[] = [];
+  private readonly contexts: Context[] = [];
+
+  compileProgram(program: Program): FunctionPrototype {
+    this.contexts.push({
+      builder: new ChunkBuilder("<main>"),
+      scopes: [],
+      nextSlot: 0,
+      maxSlot: 0,
+      isTopLevel: true,
+    });
+    this.beginScope();
+    for (const declaration of program.declarations) {
+      switch (declaration.kind) {
+        case "struct_decl": this.compileStructDecl(declaration); break;
+        case "fn_decl": this.compileFnDecl(declaration); break;
+        case "let_decl": this.compileTopLevelLet(declaration); break;
+      }
+    }
+    this.endScope();
+    this.emit({ op: "UNIT" }, program.span);
+    this.emit({ op: "RETURN" }, program.span);
+    const context = this.contexts.pop()!;
+    return {
+      name: "<main>",
+      arity: 0,
+      localCount: context.maxSlot,
+      chunk: context.builder.build(),
+    };
+  }
+
+  // -- declarations -------------------------------------------------------
+
+  private compileStructDecl(decl: StructDecl): void {
+    this.emit(
+      { op: "DEFINE_STRUCT", name: decl.name.name, fields: decl.fields.map((field) => field.name.name) },
+      decl.span,
+    );
+  }
+
+  private compileTopLevelLet(decl: LetDecl): void {
+    this.compileExpr(decl.initializer);
+    this.emit({ op: "DEFINE_GLOBAL", name: decl.name.name }, decl.span);
+  }
+
+  private compileFnDecl(decl: FnDecl): void {
+    this.contexts.push({
+      builder: new ChunkBuilder(decl.name.name),
+      scopes: [],
+      nextSlot: 0,
+      maxSlot: 0,
+      isTopLevel: false,
+    });
+    this.beginScope();
+    for (const param of decl.params) this.declareLocal(param.name.name, false);
+    this.compileBlock(decl.body);
+    this.emit({ op: "UNIT" }, decl.span);
+    this.emit({ op: "RETURN" }, decl.span);
+    const context = this.contexts.pop()!;
+
+    const prototype: FunctionPrototype = {
+      name: decl.name.name,
+      arity: decl.params.length,
+      localCount: context.maxSlot,
+      chunk: context.builder.build(),
+    };
+    const protoIndex = this.current().builder.addConstant({ kind: "proto", proto: prototype });
+    this.emit({ op: "CLOSURE", protoIndex }, decl.span);
+    this.emit({ op: "DEFINE_GLOBAL", name: decl.name.name }, decl.span);
+  }
+
+  // -- statements ---------------------------------------------------------
+
+  private compileBlock(block: Block): void {
+    this.beginScope();
+    for (const stmt of block.statements) this.compileStmt(stmt);
+    this.endScope();
+  }
+
+  private compileStmt(stmt: Stmt): void {
+    switch (stmt.kind) {
+      case "let_decl": {
+        this.compileExpr(stmt.initializer);
+        const slot = this.declareLocal(stmt.name.name, !stmt.isConst);
+        this.emit({ op: "DEFINE_LOCAL", slot }, stmt.span);
+        return;
+      }
+      case "block":
+        this.compileBlock(stmt);
+        return;
+      case "if_stmt": {
+        this.compileExpr(stmt.condition);
+        const jumpToElse = this.emit({ op: "JUMP_IF_FALSE", target: 0 }, stmt.condition.span);
+        this.emit({ op: "POP" }, stmt.condition.span);
+        this.compileBlock(stmt.thenBranch);
+        const jumpToEnd = this.emit({ op: "JUMP", target: 0 }, stmt.span);
+        this.patch(jumpToElse);
+        this.emit({ op: "POP" }, stmt.span);
+        if (stmt.elseBranch !== null) {
+          if (stmt.elseBranch.kind === "if_stmt") this.compileStmt(stmt.elseBranch);
+          else this.compileBlock(stmt.elseBranch);
+        }
+        this.patch(jumpToEnd);
+        return;
+      }
+      case "while_stmt": {
+        const loopStart = this.current().builder.code.length;
+        this.compileExpr(stmt.condition);
+        const exitJump = this.emit({ op: "JUMP_IF_FALSE", target: 0 }, stmt.condition.span);
+        this.emit({ op: "POP" }, stmt.condition.span);
+        this.compileBlock(stmt.body);
+        this.emit({ op: "LOOP", target: loopStart }, stmt.span);
+        this.patch(exitJump);
+        this.emit({ op: "POP" }, stmt.span);
+        return;
+      }
+      case "return_stmt": {
+        if (stmt.value === null) this.emit({ op: "UNIT" }, stmt.span);
+        else this.compileExpr(stmt.value);
+        this.emit({ op: "RETURN" }, stmt.span);
+        return;
+      }
+      case "expr_stmt": {
+        this.compileExpr(stmt.expression);
+        this.emit({ op: "POP" }, stmt.span);
+        return;
+      }
+    }
+  }
+
+  // -- expressions --------------------------------------------------------
+
+  private compileExpr(expr: Expr): void {
+    switch (expr.kind) {
+      case "int_lit":
+        this.emitConstant(intVal(expr.value), expr.span);
+        return;
+      case "float_lit":
+        this.emitConstant(floatVal(expr.value), expr.span);
+        return;
+      case "string_lit":
+        this.emitConstant(stringVal(expr.value), expr.span);
+        return;
+      case "bool_lit":
+        this.emitConstant(boolVal(expr.value), expr.span);
+        return;
+      case "ident_expr":
+        this.compileName(expr.name, expr.span);
+        return;
+      case "paren":
+        this.compileExpr(expr.expression);
+        return;
+      case "unary":
+        this.compileExpr(expr.operand);
+        this.emit({ op: expr.op === "neg" ? "NEG" : "NOT" }, expr.span);
+        return;
+      case "binary":
+        this.compileBinary(expr);
+        return;
+      case "call":
+        this.compileExpr(expr.callee);
+        for (const arg of expr.args) this.compileExpr(arg);
+        this.emit({ op: "CALL", argc: expr.args.length }, expr.span);
+        return;
+      case "index":
+        this.compileExpr(expr.object);
+        this.compileExpr(expr.index);
+        this.emit({ op: "GET_INDEX" }, expr.span);
+        return;
+      case "field":
+        this.compileExpr(expr.object);
+        this.emit({ op: "GET_FIELD", name: expr.field.name }, expr.span);
+        return;
+      case "array_lit":
+        for (const element of expr.elements) this.compileExpr(element);
+        this.emit({ op: "BUILD_ARRAY", count: expr.elements.length }, expr.span);
+        return;
+      case "struct_lit":
+        for (const field of expr.fields) this.compileExpr(field.value);
+        this.emit(
+          { op: "BUILD_STRUCT", name: expr.typeName.name, fields: expr.fields.map((field) => field.name.name) },
+          expr.span,
+        );
+        return;
+      case "assign":
+        this.compileAssign(expr);
+        return;
+      case "error_expr":
+        this.emit({ op: "UNIT" }, expr.span);
+        return;
+    }
+  }
+
+  private compileBinary(expr: Extract<Expr, { kind: "binary" }>): void {
+    const op = expr.op;
+    if (op === "and" || op === "or") {
+      this.compileExpr(expr.left);
+      const jump = this.emit(
+        op === "and" ? { op: "JUMP_IF_FALSE", target: 0 } : { op: "JUMP_IF_TRUE", target: 0 },
+        expr.span,
+      );
+      this.emit({ op: "POP" }, expr.left.span);
+      this.compileExpr(expr.right);
+      this.patch(jump);
+      return;
+    }
+    this.compileExpr(expr.left);
+    this.compileExpr(expr.right);
+    this.emit({ op: BINARY_OPCODE[op] }, expr.span);
+  }
+
+  private compileAssign(expr: Extract<Expr, { kind: "assign" }>): void {
+    const target = expr.target;
+    if (target.kind === "ident_expr") {
+      this.compileExpr(expr.value);
+      const local = this.resolveLocal(target.name);
+      if (local !== undefined) this.emit({ op: "SET_LOCAL", slot: local.slot }, target.span);
+      else this.emit({ op: "SET_GLOBAL", name: target.name }, target.span);
+      return;
+    }
+    if (target.kind === "index") {
+      this.compileExpr(target.object);
+      this.compileExpr(target.index);
+      this.compileExpr(expr.value);
+      this.emit({ op: "SET_INDEX" }, expr.span);
+      return;
+    }
+    if (target.kind === "field") {
+      this.compileExpr(target.object);
+      this.compileExpr(expr.value);
+      this.emit({ op: "SET_FIELD", name: target.field.name }, expr.span);
+      return;
+    }
+    // The checker has already reported this; compile the value so the stack stays balanced.
+    this.compileExpr(expr.value);
+    this.emit({ op: "POP" }, expr.span);
+  }
+
+  private compileName(name: string, span: Span): void {
+    const local = this.resolveLocal(name);
+    if (local !== undefined) this.emit({ op: "GET_LOCAL", slot: local.slot }, span);
+    else this.emit({ op: "GET_GLOBAL", name }, span);
+  }
+
+  private emitConstant(value: Value, span: Span): void {
+    const index = this.current().builder.addConstant({ kind: "value", value });
+    this.emit({ op: "CONST", index }, span);
+  }
+
+  // -- scopes --------------------------------------------------------------
+
+  private beginScope(): void {
+    this.current().scopes.push(new Map<string, LocalBinding>());
+  }
+
+  private endScope(): void {
+    const context = this.current();
+    const scope = context.scopes.pop();
+    if (scope !== undefined) context.nextSlot -= scope.size;
+  }
+
+  private declareLocal(name: string, mutable: boolean): number {
+    const context = this.current();
+    const slot = context.nextSlot;
+    context.nextSlot += 1;
+    context.maxSlot = Math.max(context.maxSlot, context.nextSlot);
+    context.scopes[context.scopes.length - 1]?.set(name, { slot, mutable });
+    return slot;
+  }
+
+  private resolveLocal(name: string): LocalBinding | undefined {
+    const scopes = this.current().scopes;
+    for (let i = scopes.length - 1; i >= 0; i--) {
+      const binding = scopes[i]?.get(name);
+      if (binding !== undefined) return binding;
+    }
+    return undefined;
+  }
+
+  private current(): Context {
+    return this.contexts[this.contexts.length - 1]!;
+  }
+
+  private emit(instruction: Instruction, span: Span): number {
+    return this.current().builder.emit(instruction, span);
+  }
+
+  private patch(at: number): void {
+    this.current().builder.patchJump(at);
+  }
+}

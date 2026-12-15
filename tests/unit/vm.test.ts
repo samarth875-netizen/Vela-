@@ -1,0 +1,158 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { parse } from "../../src/parser/parser.ts";
+import { check } from "../../src/types/checker.ts";
+import { runProgram } from "../../src/interp/interp.ts";
+import { compile } from "../../src/compiler/compiler.ts";
+import { runBytecode } from "../../src/vm/vm.ts";
+import { VelaRuntimeError } from "../../src/runtime/errors.ts";
+
+/**
+ * Differential check: a program must produce identical output in the
+ * tree-walking interpreter and in the bytecode VM.
+ */
+function agree(source: string): string[] {
+  const { program, diagnostics } = parse(source);
+  assert.equal(diagnostics.length, 0, `parse: ${diagnostics.map((d) => d.message).join(", ")}`);
+  assert.equal(check(program).diagnostics.length, 0, "checker rejected the program");
+
+  const interpreted = [...runProgram(program).output];
+
+  const compiled = compile(program);
+  assert.equal(compiled.diagnostics.length, 0);
+  const executed = [...runBytecode(compiled.main).output];
+
+  assert.deepEqual(executed, interpreted, "VM output differs from the interpreter");
+  return executed;
+}
+
+function errorFrom(run: () => void): VelaRuntimeError {
+  try {
+    run();
+  } catch (error) {
+    if (error instanceof VelaRuntimeError) return error;
+    throw error;
+  }
+  return assert.fail("expected a runtime error");
+}
+
+test("arithmetic and precedence agree", () => {
+  assert.deepEqual(
+    agree("fn main() { print(1 + 2 * 3); print(7 / 2); print(7.0 / 2); print(7 % 2); print(-5 + 2); }"),
+    ["7", "3", "3.5", "1", "-3"],
+  );
+});
+
+test("while loop with mutation agrees", () => {
+  assert.deepEqual(
+    agree(`
+      fn main() {
+        let i = 0;
+        while i < 5 { print(i); i = i + 1; }
+      }
+    `),
+    ["0", "1", "2", "3", "4"],
+  );
+});
+
+test("recursion agrees", () => {
+  assert.deepEqual(
+    agree(`
+      fn fact(n: int) -> int {
+        if n <= 1 { return 1; }
+        return n * fact(n - 1);
+      }
+      fn main() { print(fact(5)); }
+    `),
+    ["120"],
+  );
+});
+
+test("arrays agree", () => {
+  assert.deepEqual(
+    agree(`
+      fn main() {
+        let xs = [1, 2, 3];
+        xs[1] = 20;
+        print(xs[1]);
+        print(len(xs));
+        print(xs);
+      }
+    `),
+    ["20", "3", "[1, 20, 3]"],
+  );
+});
+
+test("structs agree", () => {
+  assert.deepEqual(
+    agree(`
+      struct Point { x: int; y: int; }
+      fn main() {
+        let p = Point { x: 3, y: 4 };
+        p.x = 10;
+        print(p.x + p.y);
+        print(p);
+      }
+    `),
+    ["14", "Point { x: 10, y: 4 }"],
+  );
+});
+
+test("block scoping and shadowing agree", () => {
+  assert.deepEqual(
+    agree(`
+      fn main() {
+        let x = 1;
+        { let x = 2; print(x); }
+        print(x);
+      }
+    `),
+    ["2", "1"],
+  );
+});
+
+test("if / else if / else agrees", () => {
+  assert.deepEqual(
+    agree(`
+      fn classify(n: int) -> string {
+        if n < 0 { return "neg"; } else if n == 0 { return "zero"; } else { return "pos"; }
+      }
+      fn main() { print(classify(-3)); print(classify(0)); print(classify(9)); }
+    `),
+    ["neg", "zero", "pos"],
+  );
+});
+
+test("short-circuit with side effects agrees", () => {
+  assert.deepEqual(
+    agree(`
+      fn side() -> bool { print("side"); return true; }
+      fn main() {
+        print(false && side());
+        print(true || side());
+        print(true && side());
+      }
+    `),
+    ["false", "true", "side", "true"],
+  );
+});
+
+test("string concatenation agrees", () => {
+  assert.deepEqual(agree('fn main() { print("a" + "b"); }'), ["ab"]);
+});
+
+test("both backends report the same error for division by zero", () => {
+  const { program } = parse("fn main() { print(1 / 0); }");
+  const interpreted = errorFrom(() => runProgram(program));
+  const compiled = compile(program);
+  const executed = errorFrom(() => runBytecode(compiled.main));
+  assert.equal(executed.message, interpreted.message);
+});
+
+test("both backends report the same error for an out-of-bounds index", () => {
+  const { program } = parse("fn main() { let xs = [1]; print(xs[3]); }");
+  const interpreted = errorFrom(() => runProgram(program));
+  const compiled = compile(program);
+  const executed = errorFrom(() => runBytecode(compiled.main));
+  assert.equal(executed.message, interpreted.message);
+});

@@ -10,3 +10,5 @@ configured, and recorded manually here per session.
 | 2026-12-15 | M2 | 4 | AST, recursive-descent parser, precedence, error recovery, parser tests |
 | 2026-12-15 | M3 | 5 | Runtime values, environments, statements, expressions, builtins, runtime errors, interpreter tests |
 | 2026-12-15 | M4 | 6 | Type representation, unification, inference, struct/function checking, diagnostics, checker tests |
+| 2026-12-15 | M5 | 5 | Instruction set, chunk/disassembler, local scopes, jumps, structs, function prototypes |
+| 2026-12-15 | M6 | 5 | Stack VM with frames, calls, index/field access, shared operator semantics, differential tests |
