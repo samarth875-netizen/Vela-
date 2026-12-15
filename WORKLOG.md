@@ -12,3 +12,4 @@ configured, and recorded manually here per session.
 | 2026-12-15 | M4 | 6 | Type representation, unification, inference, struct/function checking, diagnostics, checker tests |
 | 2026-12-15 | M5 | 5 | Instruction set, chunk/disassembler, local scopes, jumps, structs, function prototypes |
 | 2026-12-15 | M6 | 5 | Stack VM with frames, calls, index/field access, shared operator semantics, differential tests |
+| 2026-12-15 | M7 | 3 | Seeded PRNG, type-correct program generator, differential harness, fuzz CLI |
