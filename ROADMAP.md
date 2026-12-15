@@ -1,0 +1,32 @@
+# Roadmap
+
+Estimates are for a full implementation. "Full scope" includes generics,
+closures in the VM and a mark-sweep garbage collector.
+
+| # | Milestone | Est. | Status |
+|---|-----------|------|--------|
+| M0 | Spec, scaffold, repo setup | 1h | done |
+| M1 | Spans, diagnostics, lexer + tests | 3h | in progress |
+| M2 | Parser, AST, error recovery + tests | 5h | |
+| M3 | Tree-walking interpreter | 4h | |
+| M4 | Type checker and inference | 6h | |
+| M5 | Bytecode compiler + disassembler | 6h | |
+| M6 | Stack VM | 5h | |
+| M7 | Differential harness + program fuzzer | 4h | |
+| M8 | Stdlib, CLI, REPL | 3h | |
+| M9 | Optimization passes (const folding, DCE, peephole) | 3h | |
+| M10 | Docs, golden corpus, polish, packaging | 3h | |
+| | Core total | ~43h | |
+
+## Full-scope extensions
+
+- Generics (parametric polymorphism in the type checker).
+- Closures captured by the VM.
+- Mark-sweep garbage collector for VM heap objects.
+
+## Follow-up surface
+
+Each of these is a self-contained change on top of the core:
+
+`match` expressions, modules/imports, a second codegen target (JS or wasm),
+more optimizations, richer standard library.

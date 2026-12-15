@@ -1,0 +1,108 @@
+import type { Span } from "../span.ts";
+
+export type TokenKind =
+  // literals and identifiers
+  | "int_lit"
+  | "float_lit"
+  | "string_lit"
+  | "ident"
+  // keywords
+  | "kw_let"
+  | "kw_const"
+  | "kw_fn"
+  | "kw_if"
+  | "kw_else"
+  | "kw_while"
+  | "kw_return"
+  | "kw_struct"
+  | "kw_true"
+  | "kw_false"
+  // operators
+  | "plus"
+  | "minus"
+  | "star"
+  | "slash"
+  | "percent"
+  | "assign"
+  | "eq"
+  | "neq"
+  | "lt"
+  | "le"
+  | "gt"
+  | "ge"
+  | "and"
+  | "or"
+  | "bang"
+  | "arrow"
+  // punctuation
+  | "lparen"
+  | "rparen"
+  | "lbrace"
+  | "rbrace"
+  | "lbracket"
+  | "rbracket"
+  | "comma"
+  | "colon"
+  | "semicolon"
+  | "eof";
+
+export interface Token {
+  readonly kind: TokenKind;
+  readonly lexeme: string;
+  readonly span: Span;
+  /** Decoded value for literals: the number, or the unescaped string. */
+  readonly value?: number | string;
+}
+
+export const KEYWORDS: ReadonlyMap<string, TokenKind> = new Map<string, TokenKind>([
+  ["let", "kw_let"],
+  ["const", "kw_const"],
+  ["fn", "kw_fn"],
+  ["if", "kw_if"],
+  ["else", "kw_else"],
+  ["while", "kw_while"],
+  ["return", "kw_return"],
+  ["struct", "kw_struct"],
+  ["true", "kw_true"],
+  ["false", "kw_false"],
+]);
+
+/** Human readable name for a token kind, used in parser error messages. */
+export function describeToken(kind: TokenKind): string {
+  for (const [text, keyword] of KEYWORDS) {
+    if (keyword === kind) return `'${text}'`;
+  }
+  switch (kind) {
+    case "ident": return "identifier";
+    case "int_lit": return "integer literal";
+    case "float_lit": return "float literal";
+    case "string_lit": return "string literal";
+    case "eof": return "end of file";
+    case "plus": return "'+'";
+    case "minus": return "'-'";
+    case "star": return "'*'";
+    case "slash": return "'/'";
+    case "percent": return "'%'";
+    case "assign": return "'='";
+    case "eq": return "'=='";
+    case "neq": return "'!='";
+    case "lt": return "'<'";
+    case "le": return "'<='";
+    case "gt": return "'>'";
+    case "ge": return "'>='";
+    case "and": return "'&&'";
+    case "or": return "'||'";
+    case "bang": return "'!'";
+    case "arrow": return "'->'";
+    case "lparen": return "'('";
+    case "rparen": return "')'";
+    case "lbrace": return "'{'";
+    case "rbrace": return "'}'";
+    case "lbracket": return "'['";
+    case "rbracket": return "']'";
+    case "comma": return "','";
+    case "colon": return "':'";
+    case "semicolon": return "';'";
+  }
+  return kind;
+}

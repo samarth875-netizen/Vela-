@@ -1,0 +1,15 @@
+{
+  "name": "vela",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "A statically typed programming language with a tree-walking interpreter and a bytecode VM.",
+  "scripts": {
+    "test": "node --test \"tests/**/*.test.ts\"",
+    "check": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^7.0.2"
+  }
+}
