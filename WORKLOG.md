@@ -16,3 +16,4 @@ configured, and recorded manually here per session.
 | 2026-12-15 | M8 | 3 | Shared stdlib (print/len/str/abs), CLI (run/interpret/check/disasm/repl/fuzz), REPL, examples |
 | 2026-12-15 | M9 | 3 | AST optimizer: constant folding, short-circuit simplification, dead code after return, behavior-preserving differential test |
 | 2026-12-15 | M10 | 2 | Bytecode docs, golden corpus with dual-backend runner, final README |
+| 2026-12-15 | Full scope | 4 | Closures: nested function declarations, upvalue cells, capture resolution, CLOSE_LOCAL, dual-backend tests |

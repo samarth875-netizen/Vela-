@@ -148,6 +148,54 @@ test("standard builtins agree", () => {
   );
 });
 
+test("closures capture and mutate outer locals", () => {
+  assert.deepEqual(
+    agree(`
+      fn main() {
+        let x = 10;
+        fn add(y: int) -> int { return x + y; }
+        print(add(5));
+        x = 20;
+        print(add(5));
+      }
+    `),
+    ["15", "25"],
+  );
+});
+
+test("closures returned from functions keep their state", () => {
+  assert.deepEqual(
+    agree(`
+      fn makeCounter() -> fn() -> int {
+        let count = 0;
+        fn next() -> int { count = count + 1; return count; }
+        return next;
+      }
+      fn main() {
+        let c = makeCounter();
+        print(c());
+        print(c());
+        print(c());
+        let d = makeCounter();
+        print(d());
+      }
+    `),
+    ["1", "2", "3", "1"],
+  );
+});
+
+test("nested functions can recurse", () => {
+  assert.deepEqual(
+    agree(`
+      fn main() {
+        fn fact(n: int) -> int { if n <= 1 { return 1; } return n * fact(n - 1); }
+        print(fact(4));
+      }
+    `),
+    ["24"],
+  );
+});
+
 test("both backends report the same error for division by zero", () => {
   const { program } = parse("fn main() { print(1 / 0); }");
   const interpreted = errorFrom(() => runProgram(program));

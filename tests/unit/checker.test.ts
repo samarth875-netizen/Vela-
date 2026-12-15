@@ -100,3 +100,19 @@ test("struct field assignment must match the field type", () => {
 test("len rejects non-array/string arguments", () => {
   assert.deepEqual(checkSource("fn main() { print(len(1)); }"), ["T0009"]);
 });
+
+test("nested functions type-check", () => {
+  assert.deepEqual(
+    checkSource('fn main() { let x = 1; fn f() -> int { return x; } print(f()); }'),
+    [],
+  );
+});
+
+test("nested function returning a function type", () => {
+  assert.deepEqual(
+    checkSource(
+      "fn make(n: int) -> fn(int) -> int { fn add(x: int) -> int { return x + n; } return add; }",
+    ),
+    [],
+  );
+});

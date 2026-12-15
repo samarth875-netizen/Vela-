@@ -9,6 +9,9 @@ export type Instruction =
   | { op: "GET_LOCAL"; slot: number }
   | { op: "SET_LOCAL"; slot: number }
   | { op: "DEFINE_LOCAL"; slot: number }
+  | { op: "GET_UPVALUE"; index: number }
+  | { op: "SET_UPVALUE"; index: number }
+  | { op: "CLOSE_LOCAL"; slot: number }
   | { op: "GET_GLOBAL"; name: string }
   | { op: "SET_GLOBAL"; name: string }
   | { op: "DEFINE_GLOBAL"; name: string }
@@ -38,7 +41,12 @@ export type Instruction =
   | { op: "BUILD_ARRAY"; count: number }
   | { op: "DEFINE_STRUCT"; name: string; fields: readonly string[] }
   | { op: "BUILD_STRUCT"; name: string; fields: readonly string[] }
-  | { op: "CLOSURE"; protoIndex: number };
+  | { op: "CLOSURE"; protoIndex: number; upvalues: readonly UpvalueCapture[] };
+
+/** How a closure's upvalue is captured: from a local slot or an outer upvalue. */
+export type UpvalueCapture =
+  | { readonly kind: "local"; readonly slot: number }
+  | { readonly kind: "upvalue"; readonly index: number };
 
 export type Constant =
   | { readonly kind: "value"; readonly value: Value }
@@ -56,6 +64,7 @@ export interface FunctionPrototype {
   readonly name: string;
   readonly arity: number;
   readonly localCount: number;
+  readonly upvalueCount: number;
   readonly chunk: Chunk;
 }
 
@@ -83,6 +92,9 @@ function formatInstruction(instruction: Instruction): string {
     case "GET_LOCAL": return `GET_LOCAL ${instruction.slot}`;
     case "SET_LOCAL": return `SET_LOCAL ${instruction.slot}`;
     case "DEFINE_LOCAL": return `DEFINE_LOCAL ${instruction.slot}`;
+    case "GET_UPVALUE": return `GET_UPVALUE ${instruction.index}`;
+    case "SET_UPVALUE": return `SET_UPVALUE ${instruction.index}`;
+    case "CLOSE_LOCAL": return `CLOSE_LOCAL ${instruction.slot}`;
     case "GET_GLOBAL": return `GET_GLOBAL ${instruction.name}`;
     case "SET_GLOBAL": return `SET_GLOBAL ${instruction.name}`;
     case "DEFINE_GLOBAL": return `DEFINE_GLOBAL ${instruction.name}`;
@@ -96,7 +108,12 @@ function formatInstruction(instruction: Instruction): string {
     case "BUILD_ARRAY": return `BUILD_ARRAY ${instruction.count}`;
     case "DEFINE_STRUCT": return `DEFINE_STRUCT ${instruction.name} { ${instruction.fields.join(", ")} }`;
     case "BUILD_STRUCT": return `BUILD_STRUCT ${instruction.name} { ${instruction.fields.join(", ")} }`;
-    case "CLOSURE": return `CLOSURE ${instruction.protoIndex}`;
+    case "CLOSURE": {
+      const captures = instruction.upvalues
+        .map((capture) => (capture.kind === "local" ? `local ${capture.slot}` : `upvalue ${capture.index}`))
+        .join(", ");
+      return `CLOSURE ${instruction.protoIndex}${captures.length > 0 ? ` (${captures})` : ""}`;
+    }
     default: return instruction.op;
   }
 }

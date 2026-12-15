@@ -15,6 +15,7 @@ interpreter, bytecode compiler, stack VM, optimizer, CLI and REPL.
 ## Features
 
 - `int`, `float`, `bool` and `string` values, arrays, structs and functions
+- nested functions with closures that capture and mutate outer locals
 - `let`/`const` bindings, `if`/`else`, `while`, `return`
 - unification-based local type inference with explicit function signatures
 - two backends that must agree on output *and* error messages

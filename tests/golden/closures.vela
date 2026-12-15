@@ -1,0 +1,12 @@
+fn makeAdder(n: int) -> fn(int) -> int {
+  fn add(x: int) -> int { return x + n; }
+  return add;
+}
+
+fn main() {
+  let add5 = makeAdder(5);
+  print(add5(10));
+  let add10 = makeAdder(10);
+  print(add10(10));
+  print(add5(1));
+}

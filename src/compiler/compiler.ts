@@ -10,7 +10,7 @@ import type {
 } from "../ast/ast.ts";
 import type { Span } from "../span.ts";
 import { error as diagnostic, type Diagnostic } from "../diagnostics.ts";
-import { type Chunk, type Constant, type FunctionPrototype, type Instruction } from "./chunk.ts";
+import { type Chunk, type Constant, type FunctionPrototype, type Instruction, type UpvalueCapture } from "./chunk.ts";
 import { boolVal, floatVal, intVal, stringVal, UNIT, type Value } from "../interp/value.ts";
 
 export interface CompileResult {
@@ -81,6 +81,7 @@ class ChunkBuilder {
 interface LocalBinding {
   readonly slot: number;
   readonly mutable: boolean;
+  captured: boolean;
 }
 
 interface Context {
@@ -89,6 +90,8 @@ interface Context {
   nextSlot: number;
   maxSlot: number;
   readonly isTopLevel: boolean;
+  readonly enclosing: Context | null;
+  readonly upvalues: UpvalueCapture[];
 }
 
 class Compiler {
@@ -102,6 +105,8 @@ class Compiler {
       nextSlot: 0,
       maxSlot: 0,
       isTopLevel: true,
+      enclosing: null,
+      upvalues: [],
     });
     this.beginScope();
     for (const declaration of program.declarations) {
@@ -119,6 +124,7 @@ class Compiler {
       name: "<main>",
       arity: 0,
       localCount: context.maxSlot,
+      upvalueCount: 0,
       chunk: context.builder.build(),
     };
   }
@@ -138,12 +144,18 @@ class Compiler {
   }
 
   private compileFnDecl(decl: FnDecl): void {
+    const enclosing = this.current();
+    // Declare the name before compiling the body so the function can recurse.
+    const localSlot = enclosing.isTopLevel ? null : this.declareLocal(decl.name.name, false);
+
     this.contexts.push({
       builder: new ChunkBuilder(decl.name.name),
       scopes: [],
       nextSlot: 0,
       maxSlot: 0,
       isTopLevel: false,
+      enclosing,
+      upvalues: [],
     });
     this.beginScope();
     for (const param of decl.params) this.declareLocal(param.name.name, false);
@@ -156,11 +168,13 @@ class Compiler {
       name: decl.name.name,
       arity: decl.params.length,
       localCount: context.maxSlot,
+      upvalueCount: context.upvalues.length,
       chunk: context.builder.build(),
     };
-    const protoIndex = this.current().builder.addConstant({ kind: "proto", proto: prototype });
-    this.emit({ op: "CLOSURE", protoIndex }, decl.span);
-    this.emit({ op: "DEFINE_GLOBAL", name: decl.name.name }, decl.span);
+    const protoIndex = enclosing.builder.addConstant({ kind: "proto", proto: prototype });
+    this.emit({ op: "CLOSURE", protoIndex, upvalues: context.upvalues }, decl.span);
+    if (localSlot === null) this.emit({ op: "DEFINE_GLOBAL", name: decl.name.name }, decl.span);
+    else this.emit({ op: "DEFINE_LOCAL", slot: localSlot }, decl.span);
   }
 
   // -- statements ---------------------------------------------------------
@@ -181,6 +195,9 @@ class Compiler {
       }
       case "block":
         this.compileBlock(stmt);
+        return;
+      case "fn_decl":
+        this.compileFnDecl(stmt);
         return;
       case "if_stmt": {
         this.compileExpr(stmt.condition);
@@ -308,8 +325,16 @@ class Compiler {
     if (target.kind === "ident_expr") {
       this.compileExpr(expr.value);
       const local = this.resolveLocal(target.name);
-      if (local !== undefined) this.emit({ op: "SET_LOCAL", slot: local.slot }, target.span);
-      else this.emit({ op: "SET_GLOBAL", name: target.name }, target.span);
+      if (local !== undefined) {
+        this.emit({ op: "SET_LOCAL", slot: local.slot }, target.span);
+        return;
+      }
+      const upvalue = this.resolveUpvalue(this.current(), target.name);
+      if (upvalue !== -1) {
+        this.emit({ op: "SET_UPVALUE", index: upvalue }, target.span);
+        return;
+      }
+      this.emit({ op: "SET_GLOBAL", name: target.name }, target.span);
       return;
     }
     if (target.kind === "index") {
@@ -332,8 +357,16 @@ class Compiler {
 
   private compileName(name: string, span: Span): void {
     const local = this.resolveLocal(name);
-    if (local !== undefined) this.emit({ op: "GET_LOCAL", slot: local.slot }, span);
-    else this.emit({ op: "GET_GLOBAL", name }, span);
+    if (local !== undefined) {
+      this.emit({ op: "GET_LOCAL", slot: local.slot }, span);
+      return;
+    }
+    const upvalue = this.resolveUpvalue(this.current(), name);
+    if (upvalue !== -1) {
+      this.emit({ op: "GET_UPVALUE", index: upvalue }, span);
+      return;
+    }
+    this.emit({ op: "GET_GLOBAL", name }, span);
   }
 
   private emitConstant(value: Value, span: Span): void {
@@ -350,7 +383,12 @@ class Compiler {
   private endScope(): void {
     const context = this.current();
     const scope = context.scopes.pop();
-    if (scope !== undefined) context.nextSlot -= scope.size;
+    if (scope === undefined) return;
+    for (const binding of scope.values()) {
+      // Captured cells must outlive the slot so the closure keeps its value.
+      if (binding.captured) this.emit({ op: "CLOSE_LOCAL", slot: binding.slot }, { start: 0, end: 0 });
+    }
+    context.nextSlot -= scope.size;
   }
 
   private declareLocal(name: string, mutable: boolean): number {
@@ -358,17 +396,45 @@ class Compiler {
     const slot = context.nextSlot;
     context.nextSlot += 1;
     context.maxSlot = Math.max(context.maxSlot, context.nextSlot);
-    context.scopes[context.scopes.length - 1]?.set(name, { slot, mutable });
+    context.scopes[context.scopes.length - 1]?.set(name, { slot, mutable, captured: false });
     return slot;
   }
 
   private resolveLocal(name: string): LocalBinding | undefined {
-    const scopes = this.current().scopes;
-    for (let i = scopes.length - 1; i >= 0; i--) {
-      const binding = scopes[i]?.get(name);
+    return this.resolveLocalIn(this.current(), name);
+  }
+
+  private resolveLocalIn(context: Context, name: string): LocalBinding | undefined {
+    for (let i = context.scopes.length - 1; i >= 0; i--) {
+      const binding = context.scopes[i]?.get(name);
       if (binding !== undefined) return binding;
     }
     return undefined;
+  }
+
+  /** Returns the upvalue index in `context` for `name`, or -1 if unresolved. */
+  private resolveUpvalue(context: Context, name: string): number {
+    const enclosing = context.enclosing;
+    if (enclosing === null) return -1;
+    const local = this.resolveLocalIn(enclosing, name);
+    if (local !== undefined) {
+      local.captured = true;
+      return this.addUpvalue(context, { kind: "local", slot: local.slot });
+    }
+    const outer = this.resolveUpvalue(enclosing, name);
+    if (outer !== -1) return this.addUpvalue(context, { kind: "upvalue", index: outer });
+    return -1;
+  }
+
+  private addUpvalue(context: Context, capture: UpvalueCapture): number {
+    const existing = context.upvalues.findIndex((candidate) => {
+      if (candidate.kind === "local" && capture.kind === "local") return candidate.slot === capture.slot;
+      if (candidate.kind === "upvalue" && capture.kind === "upvalue") return candidate.index === capture.index;
+      return false;
+    });
+    if (existing !== -1) return existing;
+    context.upvalues.push(capture);
+    return context.upvalues.length - 1;
   }
 
   private current(): Context {

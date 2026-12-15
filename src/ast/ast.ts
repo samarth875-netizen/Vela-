@@ -54,7 +54,7 @@ export interface LetDecl extends Node {
 
 // -- statements -----------------------------------------------------------
 
-export type Stmt = LetDecl | IfStmt | WhileStmt | ReturnStmt | ExprStmt | Block;
+export type Stmt = LetDecl | IfStmt | WhileStmt | ReturnStmt | ExprStmt | Block | FnDecl;
 
 export interface Block extends Node {
   readonly kind: "block";

@@ -42,3 +42,13 @@ test("struct declarations emit DEFINE_STRUCT", () => {
   assert.match(text, /DEFINE_STRUCT P/);
   assert.match(text, /BUILD_STRUCT P \{ x \}/);
 });
+
+test("captured locals are closed and closures capture upvalues", () => {
+  const { main } = compileSource(
+    "fn main() { { let x = 1; fn g() -> int { return x; } print(g()); } }",
+  );
+  const text = disassemble(main);
+  assert.match(text, /CLOSE_LOCAL \d+/);
+  assert.match(text, /GET_UPVALUE 0/);
+  assert.match(text, /CLOSURE \d+ \(local \d+\)/);
+});

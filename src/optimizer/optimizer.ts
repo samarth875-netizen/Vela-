@@ -38,6 +38,8 @@ function optimizeStmt(stmt: Stmt): Stmt {
   switch (stmt.kind) {
     case "let_decl":
       return { ...stmt, initializer: optimizeExpr(stmt.initializer) };
+    case "fn_decl":
+      return { ...stmt, body: optimizeBlock(stmt.body) };
     case "block":
       return optimizeBlock(stmt);
     case "if_stmt":

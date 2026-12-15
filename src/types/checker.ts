@@ -22,6 +22,7 @@ import {
   Unifier,
   isNumericType,
   showType,
+  type FnType,
   type Type,
 } from "./types.ts";
 
@@ -141,8 +142,22 @@ class Checker {
   private checkFn(decl: FnDecl): void {
     const binding = this.globals.lookup(decl.name.name);
     if (binding === undefined || binding.type.kind !== "fn") return;
-    const signature = binding.type;
-    const env = new TypeEnv(this.globals);
+    this.checkFunctionBody(decl, binding.type, this.globals);
+  }
+
+  /** Function declared inside a block: a local (closure-producing) binding. */
+  private checkNestedFn(decl: FnDecl, env: TypeEnv): void {
+    const params = decl.params.map((param) => this.resolveTypeExpr(param.type));
+    const result = decl.returnType === null ? this.unifier.fresh() : this.resolveTypeExpr(decl.returnType);
+    const type: Type = { kind: "fn", params, result };
+    if (!env.define(decl.name.name, type, false)) {
+      this.error("T0012", `'${decl.name.name}' is already defined in this scope`, decl.name.span);
+    }
+    this.checkFunctionBody(decl, type, env);
+  }
+
+  private checkFunctionBody(decl: FnDecl, signature: FnType, parent: TypeEnv): void {
+    const env = new TypeEnv(parent);
     decl.params.forEach((param, i) => {
       env.define(param.name.name, signature.params[i] ?? ERROR, false);
     });
@@ -181,6 +196,9 @@ class Checker {
     switch (stmt.kind) {
       case "let_decl":
         this.checkLet(stmt, env);
+        return;
+      case "fn_decl":
+        this.checkNestedFn(stmt, env);
         return;
       case "block":
         this.checkBlock(stmt, env);

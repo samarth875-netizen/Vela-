@@ -58,11 +58,17 @@ export interface FunctionValue {
   readonly closure: Env;
 }
 
-/** Function value of the VM (a compiled prototype). */
+/** Mutable heap cell shared by a local variable and any closures capturing it. */
+export interface UpvalueCell {
+  value: Value;
+}
+
+/** Function value of the VM (a compiled prototype plus captured upvalues). */
 export interface VmFunctionValue {
   readonly kind: "vm_fn";
   readonly name: string;
   readonly prototype: FunctionPrototype;
+  readonly upvalues: readonly UpvalueCell[];
 }
 
 export interface BuiltinValue {

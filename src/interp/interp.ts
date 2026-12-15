@@ -111,6 +111,13 @@ class Interpreter {
       case "let_decl":
         this.execLet(stmt, env);
         return;
+      case "fn_decl": {
+        const fn: Value = { kind: "fn", name: stmt.name.name, declaration: stmt, closure: env };
+        if (!env.define(stmt.name.name, fn, false)) {
+          throw new VelaRuntimeError(`'${stmt.name.name}' is already defined in this scope`, stmt.name.span);
+        }
+        return;
+      }
       case "block":
         this.execBlock(stmt, env);
         return;

@@ -55,7 +55,7 @@ structDecl := 'struct' IDENT '{' (IDENT ':' type ';')* '}'
 letDecl    := ('let' | 'const') IDENT (':' type)? '=' expr ';'
 
 block      := '{' stmt* '}'
-stmt       := letDecl | ifStmt | whileStmt | returnStmt | exprStmt | block
+stmt       := letDecl | ifStmt | whileStmt | returnStmt | exprStmt | block | fnDecl
 ifStmt     := 'if' expr block ('else' (ifStmt | block))?
 whileStmt  := 'while' expr block
 returnStmt := 'return' expr? ';'
@@ -76,8 +76,8 @@ primary    := INT | FLOAT | STRING | 'true' | 'false'
 
 ## Semantics
 
-- Lexical scoping; functions are first-class values (closures arrive with the
-  VM closure milestone).
+- Lexical scoping; functions are first-class values, and nested functions
+  capture their enclosing locals by reference (closures).
 - Evaluation is strict and left-to-right.
 - Integer division truncates toward zero; division by zero is a runtime error.
 - Array indices are bounds-checked; out-of-bounds is a runtime error.

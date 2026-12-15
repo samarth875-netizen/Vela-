@@ -178,6 +178,7 @@ class Parser {
 
   private parseStatement(): Stmt {
     if (this.check("kw_let") || this.check("kw_const")) return this.parseLetDecl();
+    if (this.check("kw_fn")) return this.parseFnDecl();
     if (this.check("kw_if")) return this.parseIfStmt();
     if (this.check("kw_while")) return this.parseWhileStmt();
     if (this.check("kw_return")) return this.parseReturnStmt();

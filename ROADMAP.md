@@ -21,7 +21,7 @@ closures in the VM and a mark-sweep garbage collector.
 ## Full-scope extensions
 
 - Generics (parametric polymorphism in the type checker).
-- Closures captured by the VM.
+- Closures captured by the VM. (done)
 - Mark-sweep garbage collector for VM heap objects.
 
 ## Follow-up surface

@@ -9,6 +9,7 @@ import {
   arrayVal,
   structVal,
   typeNameOf,
+  type UpvalueCell,
   type Value,
 } from "../interp/value.ts";
 
@@ -61,10 +62,14 @@ class VM {
 
   // -- execution loop -----------------------------------------------------
 
-  private execute(prototype: FunctionPrototype, initialLocals: readonly Value[] = []): Value {
-    const locals: Value[] = new Array<Value>(prototype.localCount).fill(UNIT);
+  private execute(
+    prototype: FunctionPrototype,
+    initialLocals: readonly Value[] = [],
+    upvalues: readonly UpvalueCell[] = [],
+  ): Value {
+    const locals: (UpvalueCell | undefined)[] = new Array(prototype.localCount).fill(undefined);
     initialLocals.forEach((value, i) => {
-      if (i < locals.length) locals[i] = value;
+      if (i < locals.length) locals[i] = { value };
     });
     const code = prototype.chunk.code;
     const spans = prototype.chunk.spans;
@@ -91,19 +96,42 @@ class VM {
           this.pop(span);
           break;
         case "GET_LOCAL": {
-          const value = locals[instruction.slot];
-          if (value === undefined) throw new VelaRuntimeError("internal error: bad local slot", span);
-          this.stack.push(value);
+          const cell = locals[instruction.slot];
+          if (cell === undefined) throw new VelaRuntimeError("internal error: bad local slot", span);
+          this.stack.push(cell.value);
           break;
         }
         case "SET_LOCAL": {
           const value = this.pop(span);
-          locals[instruction.slot] = value;
+          const cell = locals[instruction.slot];
+          if (cell === undefined) throw new VelaRuntimeError("internal error: bad local slot", span);
+          cell.value = value;
           this.stack.push(value);
           break;
         }
-        case "DEFINE_LOCAL":
-          locals[instruction.slot] = this.pop(span);
+        case "DEFINE_LOCAL": {
+          const value = this.pop(span);
+          const cell = locals[instruction.slot] ?? { value: UNIT };
+          cell.value = value;
+          locals[instruction.slot] = cell;
+          break;
+        }
+        case "GET_UPVALUE": {
+          const cell = upvalues[instruction.index];
+          if (cell === undefined) throw new VelaRuntimeError("internal error: bad upvalue", span);
+          this.stack.push(cell.value);
+          break;
+        }
+        case "SET_UPVALUE": {
+          const value = this.pop(span);
+          const cell = upvalues[instruction.index];
+          if (cell === undefined) throw new VelaRuntimeError("internal error: bad upvalue", span);
+          cell.value = value;
+          this.stack.push(value);
+          break;
+        }
+        case "CLOSE_LOCAL":
+          locals[instruction.slot] = undefined;
           break;
         case "GET_GLOBAL": {
           const value = this.globals.get(instruction.name);
@@ -256,7 +284,23 @@ class VM {
           if (constant === undefined || constant.kind !== "proto") {
             throw new VelaRuntimeError("internal error: bad function constant", span);
           }
-          this.stack.push({ kind: "vm_fn", name: constant.proto.name, prototype: constant.proto });
+          const captured = instruction.upvalues.map((capture) => {
+            if (capture.kind === "upvalue") {
+              const cell = upvalues[capture.index];
+              if (cell === undefined) throw new VelaRuntimeError("internal error: bad upvalue", span);
+              return cell;
+            }
+            // The local may not be initialized yet (recursive function).
+            const cell = locals[capture.slot] ?? { value: UNIT };
+            locals[capture.slot] = cell;
+            return cell;
+          });
+          this.stack.push({
+            kind: "vm_fn",
+            name: constant.proto.name,
+            prototype: constant.proto,
+            upvalues: captured,
+          });
           break;
         }
       }
@@ -276,7 +320,7 @@ class VM {
           span,
         );
       }
-      return this.execute(prototype, args);
+      return this.execute(prototype, args, callee.upvalues);
     }
     throw new VelaRuntimeError(`cannot call a value of type ${typeNameOf(callee)}`, span);
   }
