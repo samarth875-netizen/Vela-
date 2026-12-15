@@ -34,6 +34,19 @@ npm test        # run the unit tests (Node's built-in test runner)
 npm run check   # type-check with tsc
 ```
 
+## Using Vela
+
+```sh
+npm run vela -- run examples/fizzbuzz.vela        # compile and execute on the VM
+npm run vela -- interpret examples/fizzbuzz.vela  # execute with the reference interpreter
+npm run vela -- check examples/fizzbuzz.vela      # parse and type-check only
+npm run vela -- disasm examples/fibonacci.vela    # print the bytecode
+npm run vela -- repl                             # interactive prompt
+npm run vela -- fuzz 500 1                        # differential fuzzing
+```
+
+Standard library builtins: `print`, `len`, `str`, `abs`.
+
 The project targets Node 24+, which runs TypeScript directly via type
 stripping. `tsc` is only used for type checking.
 

@@ -1,0 +1,14 @@
+fn fizzbuzz(n: int) -> string {
+  if n % 15 == 0 { return "FizzBuzz"; }
+  if n % 3 == 0 { return "Fizz"; }
+  if n % 5 == 0 { return "Buzz"; }
+  return str(n);
+}
+
+fn main() {
+  let i = 1;
+  while i <= 20 {
+    print(fizzbuzz(i));
+    i = i + 1;
+  }
+}

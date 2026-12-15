@@ -13,7 +13,7 @@ closures in the VM and a mark-sweep garbage collector.
 | M5 | Bytecode compiler + disassembler | 6h | done |
 | M6 | Stack VM | 5h | done |
 | M7 | Differential harness + program fuzzer | 4h | done |
-| M8 | Stdlib, CLI, REPL | 3h | |
+| M8 | Stdlib, CLI, REPL | 3h | done |
 | M9 | Optimization passes (const folding, DCE, peephole) | 3h | |
 | M10 | Docs, golden corpus, polish, packaging | 3h | |
 | | Core total | ~43h | |

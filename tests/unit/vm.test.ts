@@ -141,6 +141,13 @@ test("string concatenation agrees", () => {
   assert.deepEqual(agree('fn main() { print("a" + "b"); }'), ["ab"]);
 });
 
+test("standard builtins agree", () => {
+  assert.deepEqual(
+    agree('fn main() { print(str(42)); print(abs(-5)); print(abs(-2.5)); print(len("vela")); }'),
+    ["42", "5", "2.5", "4"],
+  );
+});
+
 test("both backends report the same error for division by zero", () => {
   const { program } = parse("fn main() { print(1 / 0); }");
   const interpreted = errorFrom(() => runProgram(program));

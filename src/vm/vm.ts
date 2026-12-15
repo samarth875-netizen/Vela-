@@ -3,11 +3,10 @@ import type { Span } from "../span.ts";
 import type { FunctionPrototype } from "../compiler/chunk.ts";
 import { VelaRuntimeError } from "../runtime/errors.ts";
 import { applyBinary, applyUnary } from "../runtime/ops.ts";
+import { callBuiltin } from "../runtime/builtins.ts";
 import {
   UNIT,
   arrayVal,
-  intVal,
-  showValue,
   structVal,
   typeNameOf,
   type Value,
@@ -47,6 +46,8 @@ class VM {
   constructor() {
     this.globals.set("print", { kind: "builtin", name: "print" });
     this.globals.set("len", { kind: "builtin", name: "len" });
+    this.globals.set("str", { kind: "builtin", name: "str" });
+    this.globals.set("abs", { kind: "builtin", name: "abs" });
   }
 
   run(main: FunctionPrototype): VmRunResult {
@@ -266,7 +267,7 @@ class VM {
   // -- calls ----------------------------------------------------------------
 
   private callValue(callee: Value, args: Value[], span: Span): Value {
-    if (callee.kind === "builtin") return this.callBuiltin(callee.name, args, span);
+    if (callee.kind === "builtin") return callBuiltin(callee.name, args, span, this.output);
     if (callee.kind === "vm_fn") {
       const prototype = callee.prototype;
       if (args.length !== prototype.arity) {
@@ -278,23 +279,6 @@ class VM {
       return this.execute(prototype, args);
     }
     throw new VelaRuntimeError(`cannot call a value of type ${typeNameOf(callee)}`, span);
-  }
-
-  private callBuiltin(name: string, args: Value[], span: Span): Value {
-    switch (name) {
-      case "print":
-        this.output.push(args.map(showValue).join(" "));
-        return UNIT;
-      case "len": {
-        if (args.length !== 1) throw new VelaRuntimeError(`len expects 1 argument, got ${args.length}`, span);
-        const arg = args[0]!;
-        if (arg.kind === "array") return intVal(arg.elements.length);
-        if (arg.kind === "string") return intVal(arg.value.length);
-        throw new VelaRuntimeError(`len expects an array or string, got ${typeNameOf(arg)}`, span);
-      }
-      default:
-        throw new VelaRuntimeError(`unknown builtin '${name}'`, span);
-    }
   }
 
   // -- helpers --------------------------------------------------------------

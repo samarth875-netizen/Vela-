@@ -19,13 +19,13 @@ import {
   boolVal,
   floatVal,
   intVal,
-  showValue,
   stringVal,
   structVal,
   typeNameOf,
 } from "./value.ts";
 import { VelaRuntimeError } from "../runtime/errors.ts";
 import { applyBinary, applyUnary } from "../runtime/ops.ts";
+import { callBuiltin } from "../runtime/builtins.ts";
 
 export { VelaRuntimeError } from "../runtime/errors.ts";
 
@@ -57,6 +57,8 @@ class Interpreter {
     }
     this.defineGlobal("print", { kind: "builtin", name: "print" }, { start: 0, end: 0 });
     this.defineGlobal("len", { kind: "builtin", name: "len" }, { start: 0, end: 0 });
+    this.defineGlobal("str", { kind: "builtin", name: "str" }, { start: 0, end: 0 });
+    this.defineGlobal("abs", { kind: "builtin", name: "abs" }, { start: 0, end: 0 });
     for (const decl of program.declarations) {
       if (decl.kind === "fn_decl") {
         this.defineGlobal(
@@ -276,7 +278,7 @@ class Interpreter {
   // -- calls ----------------------------------------------------------------
 
   private call(callee: Value, args: Value[], span: Span): Value {
-    if (callee.kind === "builtin") return this.callBuiltin(callee.name, args, span);
+    if (callee.kind === "builtin") return callBuiltin(callee.name, args, span, this.output);
     if (callee.kind !== "fn") {
       throw new VelaRuntimeError(`cannot call a value of type ${typeNameOf(callee)}`, span);
     }
@@ -298,23 +300,6 @@ class Interpreter {
       throw signal;
     }
     return UNIT;
-  }
-
-  private callBuiltin(name: string, args: Value[], span: Span): Value {
-    switch (name) {
-      case "print":
-        this.output.push(args.map(showValue).join(" "));
-        return UNIT;
-      case "len": {
-        if (args.length !== 1) throw new VelaRuntimeError(`len expects 1 argument, got ${args.length}`, span);
-        const arg = args[0]!;
-        if (arg.kind === "array") return intVal(arg.elements.length);
-        if (arg.kind === "string") return intVal(arg.value.length);
-        throw new VelaRuntimeError(`len expects an array or string, got ${typeNameOf(arg)}`, span);
-      }
-      default:
-        throw new VelaRuntimeError(`unknown builtin '${name}'`, span);
-    }
   }
 
   private expectBool(value: Value, span: Span): boolean {

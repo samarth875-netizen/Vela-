@@ -74,12 +74,15 @@ class Checker {
     this.declareStructs(program);
     this.globals.define("print", { kind: "builtin", name: "print" }, false);
     this.globals.define("len", { kind: "builtin", name: "len" }, false);
+    this.globals.define("str", { kind: "builtin", name: "str" }, false);
+    this.globals.define("abs", { kind: "builtin", name: "abs" }, false);
     this.declareFunctions(program);
+    this.declareTopLevelLets(program);
     for (const decl of program.declarations) {
-      if (decl.kind === "fn_decl") this.checkFn(decl);
+      if (decl.kind === "let_decl") this.checkTopLevelLet(decl);
     }
     for (const decl of program.declarations) {
-      if (decl.kind === "let_decl") this.checkLet(decl, this.globals);
+      if (decl.kind === "fn_decl") this.checkFn(decl);
     }
     return { diagnostics: this.diagnostics };
   }
@@ -112,6 +115,26 @@ class Checker {
       if (!this.globals.define(decl.name.name, type, false)) {
         this.error("T0012", `'${decl.name.name}' is already defined`, decl.name.span);
       }
+    }
+  }
+
+  /** Pre-declares top-level lets so functions and later lets can reference them. */
+  private declareTopLevelLets(program: Program): void {
+    for (const decl of program.declarations) {
+      if (decl.kind !== "let_decl") continue;
+      const type = decl.typeAnnotation !== null ? this.resolveTypeExpr(decl.typeAnnotation) : this.unifier.fresh();
+      if (!this.globals.define(decl.name.name, type, !decl.isConst)) {
+        this.error("T0012", `'${decl.name.name}' is already defined`, decl.name.span);
+      }
+    }
+  }
+
+  private checkTopLevelLet(decl: LetDecl): void {
+    const binding = this.globals.lookup(decl.name.name);
+    if (binding === undefined) return;
+    const valueType = this.inferExpr(decl.initializer, this.globals);
+    if (!this.unifier.unify(binding.type, valueType)) {
+      this.mismatch(binding.type, valueType, decl.initializer.span);
     }
   }
 
@@ -439,6 +462,26 @@ class Checker {
       const arg = this.unifier.resolve(argTypes[0]!);
       if (arg.kind === "array" || arg.kind === "string" || arg.kind === "var") return INT;
       this.error("T0009", `len expects an array or string, got ${showType(arg)}`, expr.span);
+      return INT;
+    }
+    if (name === "str") {
+      if (argTypes.length !== 1) {
+        this.error("T0004", `str expects 1 argument, got ${argTypes.length}`, expr.span);
+      }
+      return STRING;
+    }
+    if (name === "abs") {
+      if (argTypes.length !== 1) {
+        this.error("T0004", `abs expects 1 argument, got ${argTypes.length}`, expr.span);
+        return INT;
+      }
+      const arg = this.unifier.resolve(argTypes[0]!);
+      if (arg.kind === "int" || arg.kind === "float") return arg;
+      if (arg.kind === "var") {
+        this.unifier.unify(arg, INT);
+        return INT;
+      }
+      this.error("T0009", `abs expects a number, got ${showType(arg)}`, expr.span);
       return INT;
     }
     return UNIT_TYPE;
