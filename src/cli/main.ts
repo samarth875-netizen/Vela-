@@ -10,6 +10,7 @@ import { runProgram } from "../interp/interp.ts";
 import { renderDiagnostic, type Diagnostic } from "../diagnostics.ts";
 import { VelaRuntimeError } from "../runtime/errors.ts";
 import { fuzz } from "../fuzz/harness.ts";
+import { optimize } from "../optimizer/optimizer.ts";
 import type { Program } from "../ast/ast.ts";
 
 const [command, ...args] = process.argv.slice(2);
@@ -93,7 +94,7 @@ function runFile(args: readonly string[], useInterpreter: boolean): void {
       for (const line of runProgram(program).output) console.log(line);
       return;
     }
-    const compiled = compile(program);
+    const compiled = compile(optimize(program));
     if (compiled.diagnostics.length > 0) {
       reportDiagnostics(input.source, input.path, compiled.diagnostics);
       process.exitCode = 1;
@@ -141,7 +142,7 @@ function disasmFile(args: readonly string[]): void {
     process.exitCode = 1;
     return;
   }
-  const compiled = compile(program);
+  const compiled = compile(optimize(program));
   if (compiled.diagnostics.length > 0) {
     reportDiagnostics(input.source, input.path, compiled.diagnostics);
     process.exitCode = 1;
@@ -196,7 +197,7 @@ async function repl(): Promise<void> {
     const program = prepare({ path: "<repl>", source });
     if (program !== null) {
       try {
-        const compiled = compile(program);
+        const compiled = compile(optimize(program));
         for (const outputLine of runBytecode(compiled.main).output) console.log(outputLine);
       } catch (error) {
         if (!(error instanceof VelaRuntimeError)) throw error;

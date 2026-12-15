@@ -164,7 +164,8 @@ class Generator {
       case 2: return `(${this.intExpr(depth - 1)} - ${this.intExpr(depth - 1)})`;
       default: {
         // A square plus one is always positive, so division cannot fail.
-        const divisor = `(${this.intExpr(depth - 1)} * ${this.intExpr(depth - 1)} + 1)`;
+        const value = this.intExpr(depth - 1);
+        const divisor = `(${value} * ${value} + 1)`;
         return this.rng.chance(0.5)
           ? `(${this.intExpr(depth - 1)} / ${divisor})`
           : `(${this.intExpr(depth - 1)} % ${divisor})`;
@@ -182,7 +183,10 @@ class Generator {
       case 0: return `(${this.intExpr(depth - 1)} + ${this.floatExpr(depth - 1)})`;
       case 1: return `(${this.floatExpr(depth - 1)} * ${this.intExpr(depth - 1)})`;
       case 2: return `(${this.floatExpr(depth - 1)} - ${this.floatExpr(depth - 1)})`;
-      default: return `(${this.floatExpr(depth - 1)} / (${this.intExpr(depth - 1)} * ${this.intExpr(depth - 1)} + 1))`;
+      default: {
+        const value = this.intExpr(depth - 1);
+        return `(${this.floatExpr(depth - 1)} / (${value} * ${value} + 1))`;
+      }
     }
   }
 

@@ -14,8 +14,8 @@ closures in the VM and a mark-sweep garbage collector.
 | M6 | Stack VM | 5h | done |
 | M7 | Differential harness + program fuzzer | 4h | done |
 | M8 | Stdlib, CLI, REPL | 3h | done |
-| M9 | Optimization passes (const folding, DCE, peephole) | 3h | |
-| M10 | Docs, golden corpus, polish, packaging | 3h | |
+| M9 | Optimization passes (const folding, DCE, peephole) | 3h | done |
+| M10 | Docs, golden corpus, polish, packaging | 3h | done |
 | | Core total | ~43h | |
 
 ## Full-scope extensions

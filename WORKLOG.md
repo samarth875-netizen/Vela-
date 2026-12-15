@@ -14,3 +14,5 @@ configured, and recorded manually here per session.
 | 2026-12-15 | M6 | 5 | Stack VM with frames, calls, index/field access, shared operator semantics, differential tests |
 | 2026-12-15 | M7 | 3 | Seeded PRNG, type-correct program generator, differential harness, fuzz CLI |
 | 2026-12-15 | M8 | 3 | Shared stdlib (print/len/str/abs), CLI (run/interpret/check/disasm/repl/fuzz), REPL, examples |
+| 2026-12-15 | M9 | 3 | AST optimizer: constant folding, short-circuit simplification, dead code after return, behavior-preserving differential test |
+| 2026-12-15 | M10 | 2 | Bytecode docs, golden corpus with dual-backend runner, final README |

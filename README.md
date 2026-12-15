@@ -9,7 +9,17 @@ other by a differential test harness.
 
 ## Status
 
-Milestone M6: bytecode VM.
+v0.1 complete: lexer, parser, type checker with inference, reference
+interpreter, bytecode compiler, stack VM, optimizer, CLI and REPL.
+
+## Features
+
+- `int`, `float`, `bool` and `string` values, arrays, structs and functions
+- `let`/`const` bindings, `if`/`else`, `while`, `return`
+- unification-based local type inference with explicit function signatures
+- two backends that must agree on output *and* error messages
+- seeded program fuzzer for differential testing
+- AST optimizer: constant folding, short-circuit simplification, dead code elimination
 
 ## Layout
 
@@ -18,13 +28,19 @@ src/
   span.ts            source spans and positions
   diagnostics.ts     compiler diagnostics and rendering
   lexer/             tokens and the lexer
-  parser/            AST and parser          (coming)
-  types/             type checker           (coming)
-  interp/            reference interpreter  (coming)
-  compiler/          bytecode compiler      (coming)
-  vm/                stack virtual machine  (coming)
+  parser/            AST and parser
+  types/             type checker
+  interp/            reference interpreter
+  compiler/          bytecode compiler and disassembler
+  vm/                stack virtual machine
+  optimizer/         AST optimization passes
+  runtime/           shared operators, builtins and errors
+  fuzz/              program generator and differential harness
+  cli/               command line interface
 tests/unit/          unit tests per phase
-docs/                language spec and bytecode spec
+tests/golden/        programs with expected output
+docs/                bytecode reference
+examples/            sample programs
 ```
 
 ## Commands
@@ -46,6 +62,11 @@ npm run vela -- fuzz 500 1                        # differential fuzzing
 ```
 
 Standard library builtins: `print`, `len`, `str`, `abs`.
+
+## Language reference
+
+See `SPEC.md` for the language specification and `docs/bytecode.md` for the
+instruction set.
 
 The project targets Node 24+, which runs TypeScript directly via type
 stripping. `tsc` is only used for type checking.
