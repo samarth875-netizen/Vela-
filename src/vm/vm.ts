@@ -9,12 +9,19 @@ import {
   arrayVal,
   structVal,
   typeNameOf,
+  type ArrayValue,
+  type StructValue,
   type UpvalueCell,
   type Value,
+  type VmFunctionValue,
 } from "../interp/value.ts";
 
 export interface VmRunResult {
   readonly output: readonly string[];
+  readonly gc: {
+    readonly collections: number;
+    readonly collected: number;
+  };
 }
 
 export function runBytecode(main: FunctionPrototype): VmRunResult {
@@ -38,11 +45,27 @@ const OPCODE_TO_BINARY: Record<
   GE: "ge",
 };
 
+/** Allocations between collections. */
+const GC_THRESHOLD = 256;
+
+/** Objects owned by the VM heap and subject to collection. */
+type HeapObject = ArrayValue | StructValue | VmFunctionValue | UpvalueCell;
+
+interface Frame {
+  readonly locals: (UpvalueCell | undefined)[];
+  readonly upvalues: readonly UpvalueCell[];
+}
+
 class VM {
   private readonly stack: Value[] = [];
   private readonly globals = new Map<string, Value>();
   private readonly structs = new Map<string, readonly string[]>();
   private readonly output: string[] = [];
+  private readonly frames: Frame[] = [];
+  private readonly heap = new Set<HeapObject>();
+  private allocationsSinceGc = 0;
+  private collections = 0;
+  private collected = 0;
 
   constructor() {
     this.globals.set("print", { kind: "builtin", name: "print" });
@@ -57,7 +80,7 @@ class VM {
     if (entry !== undefined && entry.kind === "vm_fn") {
       this.callValue(entry, [], main.chunk.spans[0] ?? { start: 0, end: 0 });
     }
-    return { output: this.output };
+    return { output: this.output, gc: { collections: this.collections, collected: this.collected } };
   }
 
   // -- execution loop -----------------------------------------------------
@@ -69,13 +92,19 @@ class VM {
   ): Value {
     const locals: (UpvalueCell | undefined)[] = new Array(prototype.localCount).fill(undefined);
     initialLocals.forEach((value, i) => {
-      if (i < locals.length) locals[i] = { value };
+      if (i < locals.length) {
+        const cell: UpvalueCell = { value };
+        this.track(cell);
+        locals[i] = cell;
+      }
     });
+    this.frames.push({ locals, upvalues });
     const code = prototype.chunk.code;
     const spans = prototype.chunk.spans;
     let ip = 0;
 
     while (ip < code.length) {
+      if (this.allocationsSinceGc >= GC_THRESHOLD) this.collect();
       const instruction = code[ip]!;
       const span: Span = spans[ip] ?? { start: 0, end: 0 };
       ip += 1;
@@ -111,7 +140,11 @@ class VM {
         }
         case "DEFINE_LOCAL": {
           const value = this.pop(span);
-          const cell = locals[instruction.slot] ?? { value: UNIT };
+          let cell = locals[instruction.slot];
+          if (cell === undefined) {
+            cell = { value: UNIT };
+            this.track(cell);
+          }
           cell.value = value;
           locals[instruction.slot] = cell;
           break;
@@ -246,10 +279,13 @@ class VM {
           break;
         }
         case "RETURN":
+          this.frames.pop();
           return this.pop(span);
         case "BUILD_ARRAY": {
           const elements = this.stack.splice(this.stack.length - instruction.count, instruction.count);
-          this.stack.push(arrayVal(elements));
+          const array = arrayVal(elements);
+          this.track(array);
+          this.stack.push(array);
           break;
         }
         case "DEFINE_STRUCT":
@@ -276,7 +312,9 @@ class VM {
               throw new VelaRuntimeError(`missing field '${name}' in '${instruction.name}' literal`, span);
             }
           }
-          this.stack.push(structVal(instruction.name, fields));
+          const struct = structVal(instruction.name, fields);
+          this.track(struct);
+          this.stack.push(struct);
           break;
         }
         case "CLOSURE": {
@@ -291,20 +329,27 @@ class VM {
               return cell;
             }
             // The local may not be initialized yet (recursive function).
-            const cell = locals[capture.slot] ?? { value: UNIT };
+            let cell = locals[capture.slot];
+            if (cell === undefined) {
+              cell = { value: UNIT };
+              this.track(cell);
+            }
             locals[capture.slot] = cell;
             return cell;
           });
-          this.stack.push({
+          const fn: VmFunctionValue = {
             kind: "vm_fn",
             name: constant.proto.name,
             prototype: constant.proto,
             upvalues: captured,
-          });
+          };
+          this.track(fn);
+          this.stack.push(fn);
           break;
         }
       }
     }
+    this.frames.pop();
     return UNIT;
   }
 
@@ -323,6 +368,62 @@ class VM {
       return this.execute(prototype, args, callee.upvalues);
     }
     throw new VelaRuntimeError(`cannot call a value of type ${typeNameOf(callee)}`, span);
+  }
+
+  // -- garbage collection ---------------------------------------------------
+
+  private track(object: HeapObject): void {
+    this.heap.add(object);
+    this.allocationsSinceGc += 1;
+  }
+
+  /** Mark-sweep: keeps objects reachable from the stack, globals and frames. */
+  private collect(): void {
+    this.collections += 1;
+    const marked = new Set<HeapObject>();
+
+    for (const value of this.stack) this.markValue(value, marked);
+    for (const value of this.globals.values()) this.markValue(value, marked);
+    for (const frame of this.frames) {
+      for (const cell of frame.locals) if (cell !== undefined) this.markCell(cell, marked);
+      for (const cell of frame.upvalues) this.markCell(cell, marked);
+    }
+
+    for (const object of [...this.heap]) {
+      if (!marked.has(object)) {
+        this.heap.delete(object);
+        this.collected += 1;
+      }
+    }
+    this.allocationsSinceGc = 0;
+  }
+
+  private markValue(value: Value, marked: Set<HeapObject>): void {
+    switch (value.kind) {
+      case "array":
+        if (marked.has(value)) return;
+        marked.add(value);
+        for (const element of value.elements) this.markValue(element, marked);
+        return;
+      case "struct":
+        if (marked.has(value)) return;
+        marked.add(value);
+        for (const field of value.fields.values()) this.markValue(field, marked);
+        return;
+      case "vm_fn":
+        if (marked.has(value)) return;
+        marked.add(value);
+        for (const cell of value.upvalues) this.markCell(cell, marked);
+        return;
+      default:
+        return;
+    }
+  }
+
+  private markCell(cell: UpvalueCell, marked: Set<HeapObject>): void {
+    if (marked.has(cell)) return;
+    marked.add(cell);
+    this.markValue(cell.value, marked);
   }
 
   // -- helpers --------------------------------------------------------------

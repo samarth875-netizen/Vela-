@@ -18,6 +18,7 @@ interpreter, bytecode compiler, stack VM, optimizer, CLI and REPL.
 - nested functions with closures that capture and mutate outer locals
 - `let`/`const` bindings, `if`/`else`, `while`, `return`
 - generic functions (`fn id<T>(x: T) -> T`) instantiated per call site
+- mark-sweep garbage collector over the VM's heap objects
 - unification-based local type inference with explicit function signatures
 - two backends that must agree on output *and* error messages
 - seeded program fuzzer for differential testing
