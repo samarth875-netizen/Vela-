@@ -37,9 +37,9 @@ Generic functions are a later milestone.
 
 ## Bindings
 
-- `let name = expr;` declares an immutable binding (its type is inferred).
-- `const name = expr;` declares a compile-time constant.
-- Arrays and struct fields remain mutable through their values.
+- `let name = expr;` declares a mutable binding (its type is inferred).
+- `const name = expr;` declares an immutable binding.
+- Arrays, struct fields and `let` bindings are mutable; `const` bindings are not.
 
 ## Expressions and statements
 

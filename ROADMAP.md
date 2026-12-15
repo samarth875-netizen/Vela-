@@ -8,7 +8,7 @@ closures in the VM and a mark-sweep garbage collector.
 | M0 | Spec, scaffold, repo setup | 1h | done |
 | M1 | Spans, diagnostics, lexer + tests | 3h | done |
 | M2 | Parser, AST, error recovery + tests | 5h | done |
-| M3 | Tree-walking interpreter | 4h | |
+| M3 | Tree-walking interpreter | 4h | done |
 | M4 | Type checker and inference | 6h | |
 | M5 | Bytecode compiler + disassembler | 6h | |
 | M6 | Stack VM | 5h | |

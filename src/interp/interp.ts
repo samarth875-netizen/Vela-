@@ -1,0 +1,420 @@
+import type {
+  AssignExpr,
+  BinaryOp,
+  Block,
+  Expr,
+  LetDecl,
+  Program,
+  Stmt,
+  StructLit,
+  TypeExpr,
+  UnaryOp,
+} from "../ast/ast.ts";
+import type { Span } from "../span.ts";
+import { Env } from "./env.ts";
+import {
+  type Value,
+  UNIT,
+  arrayVal,
+  boolVal,
+  floatVal,
+  intVal,
+  isNumeric,
+  showValue,
+  stringVal,
+  structVal,
+  typeNameOf,
+  valuesEqual,
+} from "./value.ts";
+
+export class VelaRuntimeError extends Error {
+  readonly span: Span;
+
+  constructor(message: string, span: Span) {
+    super(message);
+    this.name = "VelaRuntimeError";
+    this.span = span;
+  }
+}
+
+export interface RunResult {
+  readonly output: readonly string[];
+}
+
+/** Executes a parsed program and returns captured stdout lines. */
+export function runProgram(program: Program): RunResult {
+  return new Interpreter().run(program);
+}
+
+class ReturnSignal {
+  readonly value: Value;
+
+  constructor(value: Value) {
+    this.value = value;
+  }
+}
+
+class Interpreter {
+  private readonly globals = new Env();
+  private readonly structs = new Map<string, Map<string, TypeExpr>>();
+  private readonly output: string[] = [];
+
+  run(program: Program): RunResult {
+    for (const decl of program.declarations) {
+      if (decl.kind === "struct_decl") this.declareStruct(decl.name.name, decl.fields);
+    }
+    this.defineGlobal("print", { kind: "builtin", name: "print" }, { start: 0, end: 0 });
+    this.defineGlobal("len", { kind: "builtin", name: "len" }, { start: 0, end: 0 });
+    for (const decl of program.declarations) {
+      if (decl.kind === "fn_decl") {
+        this.defineGlobal(
+          decl.name.name,
+          { kind: "fn", name: decl.name.name, declaration: decl, closure: this.globals },
+          decl.span,
+        );
+      }
+    }
+    for (const decl of program.declarations) {
+      if (decl.kind === "let_decl") this.execLet(decl, this.globals);
+    }
+    const main = this.globals.lookup("main");
+    if (main !== undefined && main.kind === "fn") {
+      this.call(main, [], program.span);
+    }
+    return { output: this.output };
+  }
+
+  // -- declarations -------------------------------------------------------
+
+  private declareStruct(name: string, fields: readonly { name: { name: string }; type: TypeExpr }[]): void {
+    const fieldTypes = new Map<string, TypeExpr>();
+    for (const field of fields) fieldTypes.set(field.name.name, field.type);
+    this.structs.set(name, fieldTypes);
+  }
+
+  private defineGlobal(name: string, value: Value, span: Span): void {
+    if (!this.globals.define(name, value, false)) {
+      throw new VelaRuntimeError(`'${name}' is already defined`, span);
+    }
+  }
+
+  private execLet(decl: LetDecl, env: Env): void {
+    const value = this.eval(decl.initializer, env);
+    if (!env.define(decl.name.name, value, !decl.isConst)) {
+      throw new VelaRuntimeError(`'${decl.name.name}' is already defined in this scope`, decl.name.span);
+    }
+  }
+
+  // -- statements ---------------------------------------------------------
+
+  private execBlock(block: Block, parent: Env): void {
+    const env = new Env(parent);
+    for (const stmt of block.statements) this.execStmt(stmt, env);
+  }
+
+  private execStmt(stmt: Stmt, env: Env): void {
+    switch (stmt.kind) {
+      case "let_decl":
+        this.execLet(stmt, env);
+        return;
+      case "block":
+        this.execBlock(stmt, env);
+        return;
+      case "if_stmt": {
+        const condition = this.expectBool(this.eval(stmt.condition, env), stmt.condition.span);
+        if (condition) {
+          this.execBlock(stmt.thenBranch, env);
+        } else if (stmt.elseBranch !== null) {
+          if (stmt.elseBranch.kind === "if_stmt") this.execStmt(stmt.elseBranch, env);
+          else this.execBlock(stmt.elseBranch, env);
+        }
+        return;
+      }
+      case "while_stmt": {
+        for (;;) {
+          const condition = this.expectBool(this.eval(stmt.condition, env), stmt.condition.span);
+          if (!condition) return;
+          this.execBlock(stmt.body, env);
+        }
+      }
+      case "return_stmt":
+        throw new ReturnSignal(stmt.value === null ? UNIT : this.eval(stmt.value, env));
+      case "expr_stmt":
+        this.eval(stmt.expression, env);
+        return;
+    }
+  }
+
+  // -- expressions --------------------------------------------------------
+
+  private eval(expr: Expr, env: Env): Value {
+    switch (expr.kind) {
+      case "int_lit":
+        return intVal(expr.value);
+      case "float_lit":
+        return floatVal(expr.value);
+      case "string_lit":
+        return stringVal(expr.value);
+      case "bool_lit":
+        return boolVal(expr.value);
+      case "ident_expr": {
+        const value = env.lookup(expr.name);
+        if (value === undefined) throw new VelaRuntimeError(`undefined variable '${expr.name}'`, expr.span);
+        return value;
+      }
+      case "paren":
+        return this.eval(expr.expression, env);
+      case "unary":
+        return this.evalUnary(expr.op, this.eval(expr.operand, env), expr.span);
+      case "binary": {
+        if (expr.op === "and" || expr.op === "or") {
+          const left = this.expectBool(this.eval(expr.left, env), expr.left.span);
+          if (expr.op === "and" && !left) return boolVal(false);
+          if (expr.op === "or" && left) return boolVal(true);
+          return boolVal(this.expectBool(this.eval(expr.right, env), expr.right.span));
+        }
+        const left = this.eval(expr.left, env);
+        const right = this.eval(expr.right, env);
+        return this.evalBinary(expr.op, left, right, expr.span);
+      }
+      case "call": {
+        const callee = this.eval(expr.callee, env);
+        const args = expr.args.map((arg) => this.eval(arg, env));
+        return this.call(callee, args, expr.span);
+      }
+      case "index": {
+        const object = this.eval(expr.object, env);
+        const index = this.eval(expr.index, env);
+        if (object.kind !== "array") throw new VelaRuntimeError(`cannot index ${typeNameOf(object)}`, expr.object.span);
+        if (index.kind !== "int") throw new VelaRuntimeError(`array index must be int, got ${typeNameOf(index)}`, expr.index.span);
+        if (index.value < 0 || index.value >= object.elements.length) {
+          throw new VelaRuntimeError(
+            `index ${index.value} out of bounds for array of length ${object.elements.length}`,
+            expr.span,
+          );
+        }
+        return object.elements[index.value]!;
+      }
+      case "field": {
+        const object = this.eval(expr.object, env);
+        if (object.kind !== "struct") throw new VelaRuntimeError(`cannot access field on ${typeNameOf(object)}`, expr.object.span);
+        const field = object.fields.get(expr.field.name);
+        if (field === undefined) {
+          throw new VelaRuntimeError(`struct '${object.typeName}' has no field '${expr.field.name}'`, expr.field.span);
+        }
+        return field;
+      }
+      case "array_lit":
+        return arrayVal(expr.elements.map((element) => this.eval(element, env)));
+      case "struct_lit":
+        return this.evalStructLit(expr, env);
+      case "assign":
+        return this.evalAssign(expr, env);
+      case "error_expr":
+        throw new VelaRuntimeError("cannot evaluate an invalid expression", expr.span);
+    }
+  }
+
+  private evalStructLit(expr: StructLit, env: Env): Value {
+    const declared = this.structs.get(expr.typeName.name);
+    if (declared === undefined) {
+      throw new VelaRuntimeError(`unknown struct type '${expr.typeName.name}'`, expr.typeName.span);
+    }
+    const fields = new Map<string, Value>();
+    for (const init of expr.fields) {
+      if (!declared.has(init.name.name)) {
+        throw new VelaRuntimeError(`struct '${expr.typeName.name}' has no field '${init.name.name}'`, init.name.span);
+      }
+      if (fields.has(init.name.name)) {
+        throw new VelaRuntimeError(`duplicate field '${init.name.name}' in struct literal`, init.name.span);
+      }
+      fields.set(init.name.name, this.eval(init.value, env));
+    }
+    for (const name of declared.keys()) {
+      if (!fields.has(name)) {
+        throw new VelaRuntimeError(`missing field '${name}' in '${expr.typeName.name}' literal`, expr.span);
+      }
+    }
+    return structVal(expr.typeName.name, fields);
+  }
+
+  private evalAssign(expr: AssignExpr, env: Env): Value {
+    const value = this.eval(expr.value, env);
+    const target = expr.target;
+    if (target.kind === "ident_expr") {
+      const result = env.assign(target.name, value);
+      if (result === "missing") throw new VelaRuntimeError(`undefined variable '${target.name}'`, target.span);
+      if (result === "immutable") throw new VelaRuntimeError(`cannot assign to immutable binding '${target.name}'`, target.span);
+      return value;
+    }
+    if (target.kind === "index") {
+      const object = this.eval(target.object, env);
+      const index = this.eval(target.index, env);
+      if (object.kind !== "array") throw new VelaRuntimeError(`cannot index ${typeNameOf(object)}`, target.object.span);
+      if (index.kind !== "int") throw new VelaRuntimeError(`array index must be int, got ${typeNameOf(index)}`, target.index.span);
+      if (index.value < 0 || index.value >= object.elements.length) {
+        throw new VelaRuntimeError(
+          `index ${index.value} out of bounds for array of length ${object.elements.length}`,
+          target.span,
+        );
+      }
+      object.elements[index.value] = value;
+      return value;
+    }
+    if (target.kind === "field") {
+      const object = this.eval(target.object, env);
+      if (object.kind !== "struct") throw new VelaRuntimeError(`cannot access field on ${typeNameOf(object)}`, target.object.span);
+      if (!object.fields.has(target.field.name)) {
+        throw new VelaRuntimeError(`struct '${object.typeName}' has no field '${target.field.name}'`, target.field.span);
+      }
+      object.fields.set(target.field.name, value);
+      return value;
+    }
+    throw new VelaRuntimeError("invalid assignment target", target.span);
+  }
+
+  private evalUnary(op: UnaryOp, operand: Value, span: Span): Value {
+    switch (op) {
+      case "neg":
+        if (operand.kind === "int") return intVal(-operand.value);
+        if (operand.kind === "float") return floatVal(-operand.value);
+        throw new VelaRuntimeError(`cannot negate ${typeNameOf(operand)}`, span);
+      case "not":
+        if (operand.kind === "bool") return boolVal(!operand.value);
+        throw new VelaRuntimeError(`cannot apply '!' to ${typeNameOf(operand)}`, span);
+    }
+  }
+
+  private evalBinary(op: BinaryOp, left: Value, right: Value, span: Span): Value {
+    switch (op) {
+      case "add":
+        if (left.kind === "int" && right.kind === "int") return intVal(left.value + right.value);
+        if (isNumeric(left) && isNumeric(right)) return floatVal(left.value + right.value);
+        if (left.kind === "string" && right.kind === "string") return stringVal(left.value + right.value);
+        throw binaryTypeError(op, left, right, span);
+      case "sub":
+      case "mul":
+        if (left.kind === "int" && right.kind === "int") {
+          return intVal(op === "sub" ? left.value - right.value : left.value * right.value);
+        }
+        if (isNumeric(left) && isNumeric(right)) {
+          return floatVal(op === "sub" ? left.value - right.value : left.value * right.value);
+        }
+        throw binaryTypeError(op, left, right, span);
+      case "div":
+        if (isNumeric(left) && isNumeric(right)) {
+          if (right.value === 0) throw new VelaRuntimeError("division by zero", span);
+          if (left.kind === "int" && right.kind === "int") return intVal(Math.trunc(left.value / right.value));
+          return floatVal(left.value / right.value);
+        }
+        throw binaryTypeError(op, left, right, span);
+      case "mod":
+        if (left.kind === "int" && right.kind === "int") {
+          if (right.value === 0) throw new VelaRuntimeError("modulo by zero", span);
+          return intVal(left.value % right.value);
+        }
+        throw binaryTypeError(op, left, right, span);
+      case "eq":
+        return boolVal(valuesEqual(left, right));
+      case "neq":
+        return boolVal(!valuesEqual(left, right));
+      case "lt":
+      case "le":
+      case "gt":
+      case "ge":
+        if (isNumeric(left) && isNumeric(right)) return boolVal(compare(op, left.value, right.value));
+        if (left.kind === "string" && right.kind === "string") {
+          return boolVal(compare(op, left.value < right.value ? -1 : left.value > right.value ? 1 : 0, 0));
+        }
+        throw binaryTypeError(op, left, right, span);
+      case "and":
+      case "or":
+        throw new VelaRuntimeError("internal error: short-circuit operator reached evalBinary", span);
+    }
+  }
+
+  // -- calls ----------------------------------------------------------------
+
+  private call(callee: Value, args: Value[], span: Span): Value {
+    if (callee.kind === "builtin") return this.callBuiltin(callee.name, args, span);
+    if (callee.kind !== "fn") {
+      throw new VelaRuntimeError(`cannot call a value of type ${typeNameOf(callee)}`, span);
+    }
+    const declaration = callee.declaration;
+    if (args.length !== declaration.params.length) {
+      throw new VelaRuntimeError(
+        `function '${callee.name}' expects ${declaration.params.length} argument(s), got ${args.length}`,
+        span,
+      );
+    }
+    const env = new Env(callee.closure);
+    declaration.params.forEach((param, i) => {
+      env.define(param.name.name, args[i]!, false);
+    });
+    try {
+      this.execBlock(declaration.body, env);
+    } catch (signal) {
+      if (signal instanceof ReturnSignal) return signal.value;
+      throw signal;
+    }
+    return UNIT;
+  }
+
+  private callBuiltin(name: string, args: Value[], span: Span): Value {
+    switch (name) {
+      case "print":
+        this.output.push(args.map(showValue).join(" "));
+        return UNIT;
+      case "len": {
+        if (args.length !== 1) throw new VelaRuntimeError(`len expects 1 argument, got ${args.length}`, span);
+        const arg = args[0]!;
+        if (arg.kind === "array") return intVal(arg.elements.length);
+        if (arg.kind === "string") return intVal(arg.value.length);
+        throw new VelaRuntimeError(`len expects an array or string, got ${typeNameOf(arg)}`, span);
+      }
+      default:
+        throw new VelaRuntimeError(`unknown builtin '${name}'`, span);
+    }
+  }
+
+  private expectBool(value: Value, span: Span): boolean {
+    if (value.kind !== "bool") throw new VelaRuntimeError(`expected a bool, got ${typeNameOf(value)}`, span);
+    return value.value;
+  }
+}
+
+function compare(op: BinaryOp, a: number, b: number): boolean {
+  switch (op) {
+    case "lt": return a < b;
+    case "le": return a <= b;
+    case "gt": return a > b;
+    case "ge": return a >= b;
+    default: return false;
+  }
+}
+
+function opSymbol(op: BinaryOp): string {
+  const symbols: Record<BinaryOp, string> = {
+    add: "+",
+    sub: "-",
+    mul: "*",
+    div: "/",
+    mod: "%",
+    eq: "==",
+    neq: "!=",
+    lt: "<",
+    le: "<=",
+    gt: ">",
+    ge: ">=",
+    and: "&&",
+    or: "||",
+  };
+  return symbols[op];
+}
+
+function binaryTypeError(op: BinaryOp, left: Value, right: Value, span: Span): VelaRuntimeError {
+  return new VelaRuntimeError(
+    `cannot apply '${opSymbol(op)}' to ${typeNameOf(left)} and ${typeNameOf(right)}`,
+    span,
+  );
+}

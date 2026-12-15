@@ -9,7 +9,7 @@ other by a differential test harness.
 
 ## Status
 
-Milestone M1: lexer.
+Milestone M3: reference interpreter.
 
 ## Layout
 
