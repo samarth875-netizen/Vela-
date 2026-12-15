@@ -143,3 +143,12 @@ test("array and function types", () => {
   assert.equal(fn.params[1]!.type.kind, "fn_type");
   assert.equal(fn.returnType?.kind, "array_type");
 });
+
+test("generic function type parameters", () => {
+  const { program, diagnostics } = parse("fn identity<T>(x: T) -> T { return x; }");
+  assert.equal(diagnostics.length, 0);
+  const fn = program.declarations[0]!;
+  if (fn.kind !== "fn_decl") return assert.fail("expected fn");
+  assert.equal(fn.typeParams.length, 1);
+  assert.equal(fn.typeParams[0]!.name, "T");
+});

@@ -17,6 +17,7 @@ interpreter, bytecode compiler, stack VM, optimizer, CLI and REPL.
 - `int`, `float`, `bool` and `string` values, arrays, structs and functions
 - nested functions with closures that capture and mutate outer locals
 - `let`/`const` bindings, `if`/`else`, `while`, `return`
+- generic functions (`fn id<T>(x: T) -> T`) instantiated per call site
 - unification-based local type inference with explicit function signatures
 - two backends that must agree on output *and* error messages
 - seeded program fuzzer for differential testing

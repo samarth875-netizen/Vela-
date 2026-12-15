@@ -5,6 +5,7 @@ export type Type =
   | StructType
   | FnType
   | BuiltinType
+  | GenericType
   | VarType
   | ErrorType;
 
@@ -32,6 +33,13 @@ export interface FnType {
 
 export interface BuiltinType {
   readonly kind: "builtin";
+  readonly name: string;
+}
+
+/** A rigid type parameter inside a generic function, e.g. `T`. */
+export interface GenericType {
+  readonly kind: "generic";
+  readonly id: number;
   readonly name: string;
 }
 
@@ -95,6 +103,9 @@ export class Unifier {
       return true;
     }
     if (right.kind === "var") return this.unify(right, left);
+    if (left.kind === "generic" || right.kind === "generic") {
+      return left.kind === "generic" && right.kind === "generic" && left.id === right.id;
+    }
     if (left.kind !== right.kind) return false;
     switch (left.kind) {
       case "int":
@@ -145,6 +156,8 @@ export function showType(type: Type): string {
       return `fn(${type.params.map(showType).join(", ")}) -> ${showType(type.result)}`;
     case "builtin":
       return `builtin ${type.name}`;
+    case "generic":
+      return type.name;
     case "var":
       return "?";
     case "error":

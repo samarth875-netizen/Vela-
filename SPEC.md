@@ -33,7 +33,9 @@ valid program.
 - `unit` for functions and expressions that produce no value
 
 Types are inferred locally by unification; function signatures are explicit.
-Generic functions are a later milestone.
+`fn name<T, ...>` declares type parameters: the body checks `T` abstractly
+(rigid), and every call site instantiates the parameters with fresh inference
+variables, so one function can be used at many types.
 
 ## Bindings
 
@@ -48,7 +50,8 @@ Grammar (informal):
 ```
 program    := decl* EOF
 decl       := fnDecl | structDecl | letDecl
-fnDecl     := 'fn' IDENT '(' params? ')' ('->' type)? block
+fnDecl     := 'fn' IDENT typeParams? '(' params? ')' ('->' type)? block
+typeParams := '<' IDENT (',' IDENT)* '>'
 params     := param (',' param)*
 param      := IDENT ':' type
 structDecl := 'struct' IDENT '{' (IDENT ':' type ';')* '}'

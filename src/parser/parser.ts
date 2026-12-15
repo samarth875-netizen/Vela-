@@ -98,6 +98,13 @@ class Parser {
   private parseFnDecl(): FnDecl {
     const start = this.advance(); // 'fn'
     const name = this.parseIdent("Expected a function name");
+    const typeParams: Ident[] = [];
+    if (this.match("lt")) {
+      do {
+        typeParams.push(this.parseIdent("Expected a type parameter name"));
+      } while (this.match("comma"));
+      this.expect("gt", "Expected '>' after type parameters");
+    }
     this.expect("lparen", "Expected '(' after function name");
     const params: Param[] = [];
     if (!this.check("rparen")) {
@@ -115,6 +122,7 @@ class Parser {
     return {
       kind: "fn_decl",
       name,
+      typeParams,
       params,
       returnType,
       body,

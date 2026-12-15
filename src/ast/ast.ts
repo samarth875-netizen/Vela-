@@ -27,6 +27,7 @@ export interface Param extends Node {
 export interface FnDecl extends Node {
   readonly kind: "fn_decl";
   readonly name: Ident;
+  readonly typeParams: readonly Ident[];
   readonly params: readonly Param[];
   readonly returnType: TypeExpr | null;
   readonly body: Block;

@@ -23,6 +23,7 @@ import {
   isNumericType,
   showType,
   type FnType,
+  type GenericType,
   type Type,
 } from "./types.ts";
 
@@ -34,9 +35,15 @@ export function check(program: Program): CheckResult {
   return new Checker().check(program);
 }
 
+interface TypeScheme {
+  readonly ids: readonly number[];
+  readonly type: Type;
+}
+
 interface TypeBinding {
   readonly type: Type;
   readonly mutable: boolean;
+  readonly scheme?: TypeScheme;
 }
 
 class TypeEnv {
@@ -47,9 +54,9 @@ class TypeEnv {
     this.parent = parent;
   }
 
-  define(name: string, type: Type, mutable: boolean): boolean {
+  define(name: string, type: Type, mutable: boolean, scheme?: TypeScheme): boolean {
     if (this.bindings.has(name)) return false;
-    this.bindings.set(name, { type, mutable });
+    this.bindings.set(name, scheme === undefined ? { type, mutable } : { type, mutable, scheme });
     return true;
   }
 
@@ -69,6 +76,8 @@ class Checker {
   private readonly diagnostics: Diagnostic[] = [];
   private readonly structs = new Map<string, Map<string, Type>>();
   private readonly globals = new TypeEnv();
+  private readonly genericScopes: Map<string, Type>[] = [];
+  private nextGenericId = 0;
   private currentReturn: Type | null = null;
 
   check(program: Program): CheckResult {
@@ -110,13 +119,39 @@ class Checker {
   private declareFunctions(program: Program): void {
     for (const decl of program.declarations) {
       if (decl.kind !== "fn_decl") continue;
+      const scope = this.pushGenericScope(decl);
       const params = decl.params.map((param) => this.resolveTypeExpr(param.type));
       const result = decl.returnType === null ? this.unifier.fresh() : this.resolveTypeExpr(decl.returnType);
+      this.popGenericScope();
       const type: Type = { kind: "fn", params, result };
-      if (!this.globals.define(decl.name.name, type, false)) {
+      const scheme: TypeScheme | undefined =
+        scope === null ? undefined : { ids: [...scope.values()].map((generic) => generic.id), type };
+      if (!this.globals.define(decl.name.name, type, false, scheme)) {
         this.error("T0012", `'${decl.name.name}' is already defined`, decl.name.span);
       }
     }
+  }
+
+  /** Pushes a generic scope for `decl`'s type parameters, or returns null. */
+  private pushGenericScope(decl: FnDecl): Map<string, GenericType> | null {
+    if (decl.typeParams.length === 0) return null;
+    const scope = new Map<string, GenericType>();
+    for (const param of decl.typeParams) {
+      scope.set(param.name, { kind: "generic", id: this.nextGenericId++, name: param.name });
+    }
+    this.genericScopes.push(scope);
+    return scope;
+  }
+
+  private popGenericScope(): void {
+    this.genericScopes.pop();
+  }
+
+  /** Replaces a scheme's quantified generics with fresh inference variables. */
+  private instantiate(scheme: TypeScheme): Type {
+    const substitution = new Map<number, Type>();
+    for (const id of scheme.ids) substitution.set(id, this.unifier.fresh());
+    return substituteGenerics(scheme.type, substitution);
   }
 
   /** Pre-declares top-level lets so functions and later lets can reference them. */
@@ -142,18 +177,33 @@ class Checker {
   private checkFn(decl: FnDecl): void {
     const binding = this.globals.lookup(decl.name.name);
     if (binding === undefined || binding.type.kind !== "fn") return;
+    if (binding.scheme !== undefined) {
+      const scope = new Map<string, Type>();
+      decl.typeParams.forEach((param, i) => {
+        const id = binding.scheme!.ids[i];
+        if (id !== undefined) scope.set(param.name, { kind: "generic", id, name: param.name });
+      });
+      this.genericScopes.push(scope);
+      this.checkFunctionBody(decl, binding.type, this.globals);
+      this.popGenericScope();
+      return;
+    }
     this.checkFunctionBody(decl, binding.type, this.globals);
   }
 
   /** Function declared inside a block: a local (closure-producing) binding. */
   private checkNestedFn(decl: FnDecl, env: TypeEnv): void {
+    const scope = this.pushGenericScope(decl);
     const params = decl.params.map((param) => this.resolveTypeExpr(param.type));
     const result = decl.returnType === null ? this.unifier.fresh() : this.resolveTypeExpr(decl.returnType);
     const type: Type = { kind: "fn", params, result };
-    if (!env.define(decl.name.name, type, false)) {
+    const scheme: TypeScheme | undefined =
+      scope === null ? undefined : { ids: [...scope.values()].map((generic) => generic.id), type };
+    if (!env.define(decl.name.name, type, false, scheme)) {
       this.error("T0012", `'${decl.name.name}' is already defined in this scope`, decl.name.span);
     }
     this.checkFunctionBody(decl, type, env);
+    this.popGenericScope();
   }
 
   private checkFunctionBody(decl: FnDecl, signature: FnType, parent: TypeEnv): void {
@@ -254,7 +304,7 @@ class Checker {
           this.error("T0002", `undefined variable '${expr.name}'`, expr.span);
           return ERROR;
         }
-        return binding.type;
+        return binding.scheme === undefined ? binding.type : this.instantiate(binding.scheme);
       }
       case "paren":
         return this.inferExpr(expr.expression, env);
@@ -553,7 +603,11 @@ class Checker {
 
   private resolveTypeExpr(type: TypeExpr): Type {
     switch (type.kind) {
-      case "named_type":
+      case "named_type": {
+        for (let i = this.genericScopes.length - 1; i >= 0; i--) {
+          const generic = this.genericScopes[i]?.get(type.name);
+          if (generic !== undefined) return generic;
+        }
         switch (type.name) {
           case "int": return INT;
           case "float": return FLOAT;
@@ -565,6 +619,7 @@ class Checker {
             this.error("T0003", `unknown type '${type.name}'`, type.span);
             return ERROR;
         }
+      }
       case "array_type":
         return { kind: "array", element: this.resolveTypeExpr(type.element) };
       case "fn_type":
@@ -592,5 +647,22 @@ class Checker {
 
   private error(code: string, message: string, span: Span): void {
     this.diagnostics.push(diagnostic(code, message, span));
+  }
+}
+
+function substituteGenerics(type: Type, substitution: ReadonlyMap<number, Type>): Type {
+  switch (type.kind) {
+    case "generic":
+      return substitution.get(type.id) ?? type;
+    case "array":
+      return { kind: "array", element: substituteGenerics(type.element, substitution) };
+    case "fn":
+      return {
+        kind: "fn",
+        params: type.params.map((param) => substituteGenerics(param, substitution)),
+        result: substituteGenerics(type.result, substitution),
+      };
+    default:
+      return type;
   }
 }

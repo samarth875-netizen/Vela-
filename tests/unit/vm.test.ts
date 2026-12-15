@@ -196,6 +196,21 @@ test("nested functions can recurse", () => {
   );
 });
 
+test("generic functions agree", () => {
+  assert.deepEqual(
+    agree(`
+      fn identity<T>(x: T) -> T { return x; }
+      fn pair<A, B>(a: A, b: B) -> B { return b; }
+      fn main() {
+        print(identity(42));
+        print(identity("hi"));
+        print(pair(1, "two"));
+      }
+    `),
+    ["42", "hi", "two"],
+  );
+});
+
 test("both backends report the same error for division by zero", () => {
   const { program } = parse("fn main() { print(1 / 0); }");
   const interpreted = errorFrom(() => runProgram(program));

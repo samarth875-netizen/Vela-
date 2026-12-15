@@ -116,3 +116,47 @@ test("nested function returning a function type", () => {
     [],
   );
 });
+
+test("generic identity instantiates per use", () => {
+  assert.deepEqual(
+    checkSource(`
+      fn identity<T>(x: T) -> T { return x; }
+      fn main() { let a: int = identity(5); let b: string = identity("hi"); print(a, b); }
+    `),
+    [],
+  );
+});
+
+test("generic parameters unify consistently", () => {
+  assert.deepEqual(
+    checkSource(`
+      fn same<T>(a: T, b: T) -> T { return a; }
+      fn main() { let x: int = same(1, 2); print(x); }
+    `),
+    [],
+  );
+});
+
+test("generic parameters reject mismatched arguments", () => {
+  assert.deepEqual(
+    checkSource(`
+      fn same<T>(a: T, b: T) -> T { return a; }
+      fn main() { let x = same(1, "s"); }
+    `),
+    ["T0001"],
+  );
+});
+
+test("generic body must treat T abstractly", () => {
+  assert.deepEqual(checkSource("fn bad<T>(x: T) -> int { return x; }"), ["T0001"]);
+});
+
+test("generic array element access", () => {
+  assert.deepEqual(
+    checkSource(`
+      fn first<T>(xs: [T]) -> T { return xs[0]; }
+      fn main() { let n: int = first([1, 2]); let s: string = first(["a"]); print(n, s); }
+    `),
+    [],
+  );
+});
