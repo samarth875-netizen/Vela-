@@ -9,3 +9,4 @@ configured, and recorded manually here per session.
 | 2026-12-15 | M1 | 2 | Spans, diagnostics, token model, lexer, unit tests |
 | 2026-12-15 | M2 | 4 | AST, recursive-descent parser, precedence, error recovery, parser tests |
 | 2026-12-15 | M3 | 5 | Runtime values, environments, statements, expressions, builtins, runtime errors, interpreter tests |
+| 2026-12-15 | M4 | 6 | Type representation, unification, inference, struct/function checking, diagnostics, checker tests |

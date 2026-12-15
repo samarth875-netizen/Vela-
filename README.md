@@ -9,7 +9,7 @@ other by a differential test harness.
 
 ## Status
 
-Milestone M3: reference interpreter.
+Milestone M4: type checker.
 
 ## Layout
 

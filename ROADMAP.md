@@ -9,7 +9,7 @@ closures in the VM and a mark-sweep garbage collector.
 | M1 | Spans, diagnostics, lexer + tests | 3h | done |
 | M2 | Parser, AST, error recovery + tests | 5h | done |
 | M3 | Tree-walking interpreter | 4h | done |
-| M4 | Type checker and inference | 6h | |
+| M4 | Type checker and inference | 6h | done |
 | M5 | Bytecode compiler + disassembler | 6h | |
 | M6 | Stack VM | 5h | |
 | M7 | Differential harness + program fuzzer | 4h | |

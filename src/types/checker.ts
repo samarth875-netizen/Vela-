@@ -1,0 +1,535 @@
+import type {
+  AssignExpr,
+  BinaryExpr,
+  Block,
+  CallExpr,
+  Expr,
+  FnDecl,
+  LetDecl,
+  Program,
+  Stmt,
+  TypeExpr,
+} from "../ast/ast.ts";
+import type { Span } from "../span.ts";
+import { error as diagnostic, type Diagnostic } from "../diagnostics.ts";
+import {
+  BOOL,
+  ERROR,
+  FLOAT,
+  INT,
+  STRING,
+  UNIT_TYPE,
+  Unifier,
+  isNumericType,
+  showType,
+  type Type,
+} from "./types.ts";
+
+export interface CheckResult {
+  readonly diagnostics: readonly Diagnostic[];
+}
+
+export function check(program: Program): CheckResult {
+  return new Checker().check(program);
+}
+
+interface TypeBinding {
+  readonly type: Type;
+  readonly mutable: boolean;
+}
+
+class TypeEnv {
+  private readonly bindings = new Map<string, TypeBinding>();
+  private readonly parent: TypeEnv | null;
+
+  constructor(parent: TypeEnv | null = null) {
+    this.parent = parent;
+  }
+
+  define(name: string, type: Type, mutable: boolean): boolean {
+    if (this.bindings.has(name)) return false;
+    this.bindings.set(name, { type, mutable });
+    return true;
+  }
+
+  lookup(name: string): TypeBinding | undefined {
+    let env: TypeEnv | null = this;
+    while (env !== null) {
+      const binding = env.bindings.get(name);
+      if (binding !== undefined) return binding;
+      env = env.parent;
+    }
+    return undefined;
+  }
+}
+
+class Checker {
+  private readonly unifier = new Unifier();
+  private readonly diagnostics: Diagnostic[] = [];
+  private readonly structs = new Map<string, Map<string, Type>>();
+  private readonly globals = new TypeEnv();
+  private currentReturn: Type | null = null;
+
+  check(program: Program): CheckResult {
+    this.declareStructs(program);
+    this.globals.define("print", { kind: "builtin", name: "print" }, false);
+    this.globals.define("len", { kind: "builtin", name: "len" }, false);
+    this.declareFunctions(program);
+    for (const decl of program.declarations) {
+      if (decl.kind === "fn_decl") this.checkFn(decl);
+    }
+    for (const decl of program.declarations) {
+      if (decl.kind === "let_decl") this.checkLet(decl, this.globals);
+    }
+    return { diagnostics: this.diagnostics };
+  }
+
+  // -- declarations -------------------------------------------------------
+
+  private declareStructs(program: Program): void {
+    for (const decl of program.declarations) {
+      if (decl.kind !== "struct_decl") continue;
+      const fields = new Map<string, Type>();
+      for (const field of decl.fields) {
+        if (fields.has(field.name.name)) {
+          this.error("T0012", `duplicate field '${field.name.name}'`, field.name.span);
+        }
+        fields.set(field.name.name, this.resolveTypeExpr(field.type));
+      }
+      if (this.structs.has(decl.name.name)) {
+        this.error("T0012", `struct '${decl.name.name}' is already declared`, decl.name.span);
+      }
+      this.structs.set(decl.name.name, fields);
+    }
+  }
+
+  private declareFunctions(program: Program): void {
+    for (const decl of program.declarations) {
+      if (decl.kind !== "fn_decl") continue;
+      const params = decl.params.map((param) => this.resolveTypeExpr(param.type));
+      const result = decl.returnType === null ? this.unifier.fresh() : this.resolveTypeExpr(decl.returnType);
+      const type: Type = { kind: "fn", params, result };
+      if (!this.globals.define(decl.name.name, type, false)) {
+        this.error("T0012", `'${decl.name.name}' is already defined`, decl.name.span);
+      }
+    }
+  }
+
+  private checkFn(decl: FnDecl): void {
+    const binding = this.globals.lookup(decl.name.name);
+    if (binding === undefined || binding.type.kind !== "fn") return;
+    const signature = binding.type;
+    const env = new TypeEnv(this.globals);
+    decl.params.forEach((param, i) => {
+      env.define(param.name.name, signature.params[i] ?? ERROR, false);
+    });
+    const previousReturn = this.currentReturn;
+    this.currentReturn = signature.result;
+    this.checkBlock(decl.body, env);
+    this.currentReturn = previousReturn;
+    if (decl.returnType === null && this.unifier.resolve(signature.result).kind === "var") {
+      this.unifier.unify(signature.result, UNIT_TYPE);
+    }
+  }
+
+  private checkLet(decl: LetDecl, env: TypeEnv): void {
+    const valueType = this.inferExpr(decl.initializer, env);
+    let bindingType = valueType;
+    if (decl.typeAnnotation !== null) {
+      const declared = this.resolveTypeExpr(decl.typeAnnotation);
+      if (!this.unifier.unify(declared, valueType)) {
+        this.mismatch(declared, valueType, decl.initializer.span);
+      }
+      bindingType = declared;
+    }
+    if (!env.define(decl.name.name, bindingType, !decl.isConst)) {
+      this.error("T0012", `'${decl.name.name}' is already defined in this scope`, decl.name.span);
+    }
+  }
+
+  // -- statements ---------------------------------------------------------
+
+  private checkBlock(block: Block, parent: TypeEnv): void {
+    const env = new TypeEnv(parent);
+    for (const stmt of block.statements) this.checkStmt(stmt, env);
+  }
+
+  private checkStmt(stmt: Stmt, env: TypeEnv): void {
+    switch (stmt.kind) {
+      case "let_decl":
+        this.checkLet(stmt, env);
+        return;
+      case "block":
+        this.checkBlock(stmt, env);
+        return;
+      case "if_stmt": {
+        const condition = this.inferExpr(stmt.condition, env);
+        this.expectBool(condition, stmt.condition.span);
+        this.checkBlock(stmt.thenBranch, env);
+        if (stmt.elseBranch !== null) {
+          if (stmt.elseBranch.kind === "if_stmt") this.checkStmt(stmt.elseBranch, env);
+          else this.checkBlock(stmt.elseBranch, env);
+        }
+        return;
+      }
+      case "while_stmt": {
+        const condition = this.inferExpr(stmt.condition, env);
+        this.expectBool(condition, stmt.condition.span);
+        this.checkBlock(stmt.body, env);
+        return;
+      }
+      case "return_stmt": {
+        if (this.currentReturn === null) {
+          this.error("T0011", "'return' outside of a function", stmt.span);
+          return;
+        }
+        const valueType = stmt.value === null ? UNIT_TYPE : this.inferExpr(stmt.value, env);
+        if (!this.unifier.unify(this.currentReturn, valueType)) {
+          this.mismatch(this.currentReturn, valueType, stmt.value?.span ?? stmt.span);
+        }
+        return;
+      }
+      case "expr_stmt":
+        this.inferExpr(stmt.expression, env);
+        return;
+    }
+  }
+
+  // -- expressions --------------------------------------------------------
+
+  private inferExpr(expr: Expr, env: TypeEnv): Type {
+    switch (expr.kind) {
+      case "int_lit":
+        return INT;
+      case "float_lit":
+        return FLOAT;
+      case "string_lit":
+        return STRING;
+      case "bool_lit":
+        return BOOL;
+      case "ident_expr": {
+        const binding = env.lookup(expr.name);
+        if (binding === undefined) {
+          this.error("T0002", `undefined variable '${expr.name}'`, expr.span);
+          return ERROR;
+        }
+        return binding.type;
+      }
+      case "paren":
+        return this.inferExpr(expr.expression, env);
+      case "unary": {
+        const operand = this.unifier.resolve(this.inferExpr(expr.operand, env));
+        if (expr.op === "not") {
+          if (!this.unifier.unify(operand, BOOL)) this.mismatch(BOOL, operand, expr.operand.span);
+          return BOOL;
+        }
+        if (operand.kind === "int") return INT;
+        if (operand.kind === "float") return FLOAT;
+        if (operand.kind === "var") {
+          this.unifier.unify(operand, INT);
+          return INT;
+        }
+        this.error("T0009", `cannot negate ${showType(operand)}`, expr.span);
+        return ERROR;
+      }
+      case "binary":
+        return this.inferBinary(expr, env);
+      case "call":
+        return this.inferCall(expr, env);
+      case "index": {
+        const object = this.unifier.resolve(this.inferExpr(expr.object, env));
+        const indexType = this.inferExpr(expr.index, env);
+        if (!this.unifier.unify(indexType, INT)) this.mismatch(INT, indexType, expr.index.span);
+        if (object.kind === "array") return object.element;
+        if (object.kind === "var") {
+          const element = this.unifier.fresh();
+          this.unifier.unify(object, { kind: "array", element });
+          return element;
+        }
+        this.error("T0010", `cannot index ${showType(object)}`, expr.object.span);
+        return ERROR;
+      }
+      case "field": {
+        const object = this.unifier.resolve(this.inferExpr(expr.object, env));
+        if (object.kind === "struct") {
+          const fieldType = this.structs.get(object.name)?.get(expr.field.name);
+          if (fieldType === undefined) {
+            this.error("T0007", `struct '${object.name}' has no field '${expr.field.name}'`, expr.field.span);
+            return ERROR;
+          }
+          return fieldType;
+        }
+        this.error("T0007", `cannot access field on ${showType(object)}`, expr.object.span);
+        return ERROR;
+      }
+      case "array_lit": {
+        const element = this.unifier.fresh();
+        for (const item of expr.elements) {
+          const itemType = this.inferExpr(item, env);
+          if (!this.unifier.unify(element, itemType)) this.mismatch(element, itemType, item.span);
+        }
+        return { kind: "array", element: this.unifier.resolve(element) };
+      }
+      case "struct_lit": {
+        const declared = this.structs.get(expr.typeName.name);
+        if (declared === undefined) {
+          this.error("T0003", `unknown struct '${expr.typeName.name}'`, expr.typeName.span);
+          for (const init of expr.fields) this.inferExpr(init.value, env);
+          return ERROR;
+        }
+        for (const init of expr.fields) {
+          const fieldType = declared.get(init.name.name);
+          if (fieldType === undefined) {
+            this.error("T0007", `struct '${expr.typeName.name}' has no field '${init.name.name}'`, init.name.span);
+            this.inferExpr(init.value, env);
+            continue;
+          }
+          const valueType = this.inferExpr(init.value, env);
+          if (!this.unifier.unify(fieldType, valueType)) this.mismatch(fieldType, valueType, init.value.span);
+        }
+        for (const name of declared.keys()) {
+          if (!expr.fields.some((init) => init.name.name === name)) {
+            this.error("T0007", `missing field '${name}' in '${expr.typeName.name}' literal`, expr.span);
+          }
+        }
+        return { kind: "struct", name: expr.typeName.name };
+      }
+      case "assign":
+        return this.inferAssign(expr, env);
+      case "error_expr":
+        return ERROR;
+    }
+  }
+
+  private inferBinary(expr: BinaryExpr, env: TypeEnv): Type {
+    const op = expr.op;
+    if (op === "and" || op === "or") {
+      const left = this.inferExpr(expr.left, env);
+      this.expectBool(left, expr.left.span);
+      const right = this.inferExpr(expr.right, env);
+      this.expectBool(right, expr.right.span);
+      return BOOL;
+    }
+
+    const left = this.unifier.resolve(this.inferExpr(expr.left, env));
+    const right = this.unifier.resolve(this.inferExpr(expr.right, env));
+    if (left.kind === "error" || right.kind === "error") return ERROR;
+
+    switch (op) {
+      case "add":
+        if (left.kind === "string" && right.kind === "string") return STRING;
+        if (left.kind === "string" && right.kind === "var") {
+          this.unifier.unify(right, STRING);
+          return STRING;
+        }
+        if (right.kind === "string" && left.kind === "var") {
+          this.unifier.unify(left, STRING);
+          return STRING;
+        }
+        return this.numericResult(op, left, right, expr.span);
+      case "sub":
+      case "mul":
+      case "div":
+        return this.numericResult(op, left, right, expr.span);
+      case "mod":
+        if (left.kind === "int" && right.kind === "int") return INT;
+        if (left.kind === "var" && right.kind === "var") return INT;
+        if (left.kind === "var" && right.kind === "int") {
+          this.unifier.unify(left, INT);
+          return INT;
+        }
+        if (right.kind === "var" && left.kind === "int") {
+          this.unifier.unify(right, INT);
+          return INT;
+        }
+        this.error("T0009", `cannot apply '%' to ${showType(left)} and ${showType(right)}`, expr.span);
+        return ERROR;
+      case "eq":
+      case "neq":
+        if (!(isNumericType(left) && isNumericType(right))) {
+          if (!this.unifier.unify(left, right)) {
+            this.error("T0009", `cannot compare ${showType(left)} and ${showType(right)}`, expr.span);
+          }
+        }
+        return BOOL;
+      case "lt":
+      case "le":
+      case "gt":
+      case "ge": {
+        if (isNumericType(left) && isNumericType(right)) return BOOL;
+        if (left.kind === "string" && right.kind === "string") return BOOL;
+        if (left.kind === "var" && right.kind === "var") {
+          this.unifier.unify(left, right);
+          return BOOL;
+        }
+        if (left.kind === "var") {
+          this.unifier.unify(left, right);
+          return BOOL;
+        }
+        if (right.kind === "var") {
+          this.unifier.unify(right, left);
+          return BOOL;
+        }
+        this.error("T0009", `cannot compare ${showType(left)} and ${showType(right)}`, expr.span);
+        return BOOL;
+      }
+    }
+  }
+
+  private numericResult(op: string, left: Type, right: Type, span: Span): Type {
+    if (left.kind === "int" && right.kind === "int") return INT;
+    if (isNumericType(left) && isNumericType(right)) return FLOAT;
+    if (left.kind === "var" && right.kind === "var") return this.unifier.fresh();
+    if (left.kind === "var" && isNumericType(right)) {
+      this.unifier.unify(left, right);
+      return right;
+    }
+    if (right.kind === "var" && isNumericType(left)) {
+      this.unifier.unify(right, left);
+      return left;
+    }
+    this.error("T0009", `cannot apply '${op}' to ${showType(left)} and ${showType(right)}`, span);
+    return ERROR;
+  }
+
+  private inferCall(expr: CallExpr, env: TypeEnv): Type {
+    const callee = this.unifier.resolve(this.inferExpr(expr.callee, env));
+    if (callee.kind === "error") {
+      for (const arg of expr.args) this.inferExpr(arg, env);
+      return ERROR;
+    }
+    if (callee.kind === "builtin") return this.inferBuiltinCall(callee.name, expr, env);
+    if (callee.kind === "fn") {
+      if (callee.params.length !== expr.args.length) {
+        this.error("T0004", `expected ${callee.params.length} argument(s), got ${expr.args.length}`, expr.span);
+      }
+      const count = Math.min(callee.params.length, expr.args.length);
+      for (let i = 0; i < count; i++) {
+        const argType = this.inferExpr(expr.args[i]!, env);
+        const paramType = callee.params[i]!;
+        if (!this.unifier.unify(paramType, argType)) this.mismatch(paramType, argType, expr.args[i]!.span);
+      }
+      for (let i = count; i < expr.args.length; i++) this.inferExpr(expr.args[i]!, env);
+      return callee.result;
+    }
+    if (callee.kind === "var") {
+      const params = expr.args.map(() => this.unifier.fresh());
+      const result = this.unifier.fresh();
+      if (this.unifier.unify(callee, { kind: "fn", params, result })) {
+        expr.args.forEach((arg, i) => {
+          const argType = this.inferExpr(arg, env);
+          this.unifier.unify(params[i]!, argType);
+        });
+        return result;
+      }
+    }
+    this.error("T0005", `cannot call a value of type ${showType(callee)}`, expr.span);
+    for (const arg of expr.args) this.inferExpr(arg, env);
+    return ERROR;
+  }
+
+  private inferBuiltinCall(name: string, expr: CallExpr, env: TypeEnv): Type {
+    const argTypes = expr.args.map((arg) => this.inferExpr(arg, env));
+    if (name === "print") return UNIT_TYPE;
+    if (name === "len") {
+      if (argTypes.length !== 1) {
+        this.error("T0004", `len expects 1 argument, got ${argTypes.length}`, expr.span);
+        return INT;
+      }
+      const arg = this.unifier.resolve(argTypes[0]!);
+      if (arg.kind === "array" || arg.kind === "string" || arg.kind === "var") return INT;
+      this.error("T0009", `len expects an array or string, got ${showType(arg)}`, expr.span);
+      return INT;
+    }
+    return UNIT_TYPE;
+  }
+
+  private inferAssign(expr: AssignExpr, env: TypeEnv): Type {
+    const valueType = this.inferExpr(expr.value, env);
+    const target = expr.target;
+    if (target.kind === "ident_expr") {
+      const binding = env.lookup(target.name);
+      if (binding === undefined) {
+        this.error("T0002", `undefined variable '${target.name}'`, target.span);
+        return valueType;
+      }
+      if (!binding.mutable) {
+        this.error("T0006", `cannot assign to immutable binding '${target.name}'`, target.span);
+      }
+      if (!this.unifier.unify(binding.type, valueType)) this.mismatch(binding.type, valueType, expr.value.span);
+      return valueType;
+    }
+    if (target.kind === "index") {
+      const object = this.unifier.resolve(this.inferExpr(target.object, env));
+      const indexType = this.inferExpr(target.index, env);
+      if (!this.unifier.unify(indexType, INT)) this.mismatch(INT, indexType, target.index.span);
+      if (object.kind === "array") {
+        if (!this.unifier.unify(object.element, valueType)) this.mismatch(object.element, valueType, expr.value.span);
+        return valueType;
+      }
+      this.error("T0010", `cannot index ${showType(object)}`, target.object.span);
+      return valueType;
+    }
+    if (target.kind === "field") {
+      const object = this.unifier.resolve(this.inferExpr(target.object, env));
+      if (object.kind === "struct") {
+        const fieldType = this.structs.get(object.name)?.get(target.field.name);
+        if (fieldType === undefined) {
+          this.error("T0007", `struct '${object.name}' has no field '${target.field.name}'`, target.field.span);
+          return valueType;
+        }
+        if (!this.unifier.unify(fieldType, valueType)) this.mismatch(fieldType, valueType, expr.value.span);
+        return valueType;
+      }
+      this.error("T0007", `cannot access field on ${showType(object)}`, target.object.span);
+      return valueType;
+    }
+    this.error("T0013", "invalid assignment target", target.span);
+    return valueType;
+  }
+
+  // -- helpers --------------------------------------------------------------
+
+  private resolveTypeExpr(type: TypeExpr): Type {
+    switch (type.kind) {
+      case "named_type":
+        switch (type.name) {
+          case "int": return INT;
+          case "float": return FLOAT;
+          case "bool": return BOOL;
+          case "string": return STRING;
+          case "unit": return UNIT_TYPE;
+          default:
+            if (this.structs.has(type.name)) return { kind: "struct", name: type.name };
+            this.error("T0003", `unknown type '${type.name}'`, type.span);
+            return ERROR;
+        }
+      case "array_type":
+        return { kind: "array", element: this.resolveTypeExpr(type.element) };
+      case "fn_type":
+        return {
+          kind: "fn",
+          params: type.params.map((param) => this.resolveTypeExpr(param)),
+          result: this.resolveTypeExpr(type.result),
+        };
+    }
+  }
+
+  private expectBool(type: Type, span: Span): void {
+    if (!this.unifier.unify(type, BOOL)) {
+      this.error("T0008", `expected bool, found ${showType(this.unifier.resolve(type))}`, span);
+    }
+  }
+
+  private mismatch(expected: Type, actual: Type, span: Span): void {
+    this.error(
+      "T0001",
+      `type mismatch: expected ${showType(this.unifier.resolve(expected))}, found ${showType(this.unifier.resolve(actual))}`,
+      span,
+    );
+  }
+
+  private error(code: string, message: string, span: Span): void {
+    this.diagnostics.push(diagnostic(code, message, span));
+  }
+}

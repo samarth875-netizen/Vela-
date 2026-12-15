@@ -1,0 +1,102 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { parse } from "../../src/parser/parser.ts";
+import { check } from "../../src/types/checker.ts";
+
+function checkSource(source: string): string[] {
+  const { program, diagnostics } = parse(source);
+  assert.equal(diagnostics.length, 0, `unexpected parse diagnostics: ${diagnostics.map((d) => d.message).join(", ")}`);
+  return check(program).diagnostics.map((d) => d.code);
+}
+
+test("a full valid program produces no diagnostics", () => {
+  assert.deepEqual(
+    checkSource(`
+      struct Point { x: int; y: int; }
+
+      fn add(a: int, b: int) -> int { return a + b; }
+
+      fn main() {
+        let p = Point { x: 1, y: 2 };
+        let xs = [1, 2, 3];
+        xs[0] = p.x;
+        let i = 0;
+        while i < len(xs) {
+          i = i + 1;
+        }
+        if i > 0 { print(add(1, 2), p); } else { print("empty"); }
+      }
+    `),
+    [],
+  );
+});
+
+test("mixed int/float arithmetic infers float", () => {
+  assert.deepEqual(checkSource("fn main() { let x: float = 1.0 + 2; print(x); }"), []);
+});
+
+test("function return type is inferred when omitted", () => {
+  assert.deepEqual(checkSource('fn f() { return 1; } fn main() { let x: int = f(); print(x); }'), []);
+});
+
+test("type mismatch in annotation", () => {
+  assert.deepEqual(checkSource('fn main() { let x: int = "s"; }'), ["T0001"]);
+});
+
+test("undefined variable", () => {
+  assert.deepEqual(checkSource("fn main() { print(y); }"), ["T0002"]);
+});
+
+test("unknown type", () => {
+  assert.deepEqual(checkSource("fn f(x: Nope) {}"), ["T0003"]);
+});
+
+test("wrong number of arguments", () => {
+  assert.deepEqual(checkSource("fn f(a: int) {} fn main() { f(); }"), ["T0004"]);
+});
+
+test("calling a non-function", () => {
+  assert.deepEqual(checkSource("fn main() { let x = 1; x(); }"), ["T0005"]);
+});
+
+test("assigning to a const", () => {
+  assert.deepEqual(checkSource("fn main() { const x = 1; x = 2; }"), ["T0006"]);
+});
+
+test("missing struct field", () => {
+  assert.deepEqual(
+    checkSource("struct Point { x: int; y: int; } fn main() { let p = Point { x: 1 }; }"),
+    ["T0007"],
+  );
+});
+
+test("non-bool condition", () => {
+  assert.deepEqual(checkSource("fn main() { if 1 { } }"), ["T0008"]);
+});
+
+test("invalid operand types", () => {
+  assert.deepEqual(checkSource('fn main() { let x = "s" - 1; }'), ["T0009"]);
+});
+
+test("indexing a non-array", () => {
+  assert.deepEqual(checkSource("fn main() { let x = 1; print(x[0]); }"), ["T0010"]);
+});
+
+test("return type mismatch", () => {
+  assert.deepEqual(checkSource('fn f() -> int { return "s"; }'), ["T0001"]);
+});
+
+test("array element types must agree", () => {
+  assert.deepEqual(checkSource('fn main() { let xs = [1, "a"]; }'), ["T0001"]);
+});
+
+test("struct field assignment must match the field type", () => {
+  assert.deepEqual(
+    checkSource('struct P { x: int; } fn main() { let p = P { x: 1 }; p.x = "s"; }'),
+    ["T0001"],
+  );
+});
+
+test("len rejects non-array/string arguments", () => {
+  assert.deepEqual(checkSource("fn main() { print(len(1)); }"), ["T0009"]);
+});
