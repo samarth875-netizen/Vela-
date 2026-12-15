@@ -34,6 +34,7 @@ export type TokenKind =
   | "or"
   | "bang"
   | "arrow"
+  | "dot"
   // punctuation
   | "lparen"
   | "rparen"
@@ -94,6 +95,7 @@ export function describeToken(kind: TokenKind): string {
     case "or": return "'||'";
     case "bang": return "'!'";
     case "arrow": return "'->'";
+    case "dot": return "'.'";
     case "lparen": return "'('";
     case "rparen": return "')'";
     case "lbrace": return "'{'";

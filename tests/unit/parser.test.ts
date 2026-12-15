@@ -1,0 +1,145 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { parse } from "../../src/parser/parser.ts";
+
+test("empty program parses with no diagnostics", () => {
+  const { program, diagnostics } = parse("");
+  assert.equal(diagnostics.length, 0);
+  assert.equal(program.declarations.length, 0);
+});
+
+test("function declaration with params and return type", () => {
+  const { program, diagnostics } = parse("fn add(a: int, b: int) -> int { return a + b; }");
+  assert.equal(diagnostics.length, 0);
+  const fn = program.declarations[0]!;
+  assert.equal(fn.kind, "fn_decl");
+  if (fn.kind !== "fn_decl") return;
+  assert.equal(fn.name.name, "add");
+  assert.equal(fn.params.length, 2);
+  assert.equal(fn.params[1]!.name.name, "b");
+  assert.equal(fn.returnType?.kind, "named_type");
+  assert.equal(fn.body.statements.length, 1);
+  assert.equal(fn.body.statements[0]!.kind, "return_stmt");
+});
+
+test("struct declaration", () => {
+  const { program, diagnostics } = parse("struct Point { x: int; y: int; }");
+  assert.equal(diagnostics.length, 0);
+  const decl = program.declarations[0]!;
+  assert.equal(decl.kind, "struct_decl");
+  if (decl.kind !== "struct_decl") return;
+  assert.equal(decl.fields.length, 2);
+  assert.equal(decl.fields[0]!.name.name, "x");
+});
+
+test("let and const declarations", () => {
+  const { program, diagnostics } = parse("let x = 1; const y: int = 2;");
+  assert.equal(diagnostics.length, 0);
+  const [first, second] = program.declarations;
+  assert.equal(first!.kind, "let_decl");
+  assert.equal(second!.kind, "let_decl");
+  if (first!.kind !== "let_decl" || second!.kind !== "let_decl") return;
+  assert.equal(first!.isConst, false);
+  assert.equal(second!.isConst, true);
+  assert.equal(second!.typeAnnotation?.kind, "named_type");
+});
+
+test("multiplication binds tighter than addition", () => {
+  const { program, diagnostics } = parse("let x = 1 + 2 * 3;");
+  assert.equal(diagnostics.length, 0);
+  const decl = program.declarations[0]!;
+  if (decl.kind !== "let_decl") return assert.fail("expected let");
+  const init = decl.initializer;
+  assert.equal(init.kind, "binary");
+  if (init.kind !== "binary") return;
+  assert.equal(init.op, "add");
+  assert.equal(init.right.kind, "binary");
+  if (init.right.kind !== "binary") return;
+  assert.equal(init.right.op, "mul");
+});
+
+test("parentheses override precedence", () => {
+  const { program } = parse("let x = (1 + 2) * 3;");
+  const decl = program.declarations[0]!;
+  if (decl.kind !== "let_decl") return assert.fail("expected let");
+  const init = decl.initializer;
+  assert.equal(init.kind, "binary");
+  if (init.kind !== "binary") return;
+  assert.equal(init.op, "mul");
+  assert.equal(init.left.kind, "paren");
+});
+
+test("postfix chain: call, index, field", () => {
+  const { program, diagnostics } = parse("let x = f(1)[0].name;");
+  assert.equal(diagnostics.length, 0);
+  const decl = program.declarations[0]!;
+  if (decl.kind !== "let_decl") return assert.fail("expected let");
+  const init = decl.initializer;
+  assert.equal(init.kind, "field");
+  if (init.kind !== "field") return;
+  assert.equal(init.field.name, "name");
+  assert.equal(init.object.kind, "index");
+});
+
+test("array literal", () => {
+  const { program, diagnostics } = parse("let xs = [1, 2, 3];");
+  assert.equal(diagnostics.length, 0);
+  const decl = program.declarations[0]!;
+  if (decl.kind !== "let_decl") return assert.fail("expected let");
+  assert.equal(decl.initializer.kind, "array_lit");
+  if (decl.initializer.kind !== "array_lit") return;
+  assert.equal(decl.initializer.elements.length, 3);
+});
+
+test("struct literal is not confused with a block", () => {
+  const { program, diagnostics } = parse(
+    "fn f() { let p = Point { x: 1, y: 2 }; if p.x > 0 { let q = 1; } }",
+  );
+  assert.equal(diagnostics.length, 0);
+  const fn = program.declarations[0]!;
+  if (fn.kind !== "fn_decl") return assert.fail("expected fn");
+  const first = fn.body.statements[0]!;
+  if (first.kind !== "let_decl") return assert.fail("expected let");
+  assert.equal(first.initializer.kind, "struct_lit");
+  assert.equal(fn.body.statements[1]!.kind, "if_stmt");
+});
+
+test("dangling else binds to the nearest if", () => {
+  const { program, diagnostics } = parse("fn f() { if a { } else if b { } else { } }");
+  assert.equal(diagnostics.length, 0);
+  const fn = program.declarations[0]!;
+  if (fn.kind !== "fn_decl") return assert.fail("expected fn");
+  const ifStmt = fn.body.statements[0]!;
+  assert.equal(ifStmt.kind, "if_stmt");
+  if (ifStmt.kind !== "if_stmt") return;
+  assert.equal(ifStmt.elseBranch?.kind, "if_stmt");
+});
+
+test("while loop", () => {
+  const { program, diagnostics } = parse("fn f() { while x < 10 { x = x + 1; } }");
+  assert.equal(diagnostics.length, 0);
+  const fn = program.declarations[0]!;
+  if (fn.kind !== "fn_decl") return assert.fail("expected fn");
+  assert.equal(fn.body.statements[0]!.kind, "while_stmt");
+});
+
+test("error recovery keeps parsing later declarations", () => {
+  const { program, diagnostics } = parse("let = ; fn ok() { }");
+  assert.ok(diagnostics.length >= 1);
+  assert.ok(program.declarations.some((d) => d.kind === "fn_decl"));
+});
+
+test("missing semicolon reports a diagnostic", () => {
+  const { diagnostics } = parse("fn f() { let x = 1 }");
+  assert.ok(diagnostics.some((d) => d.code === "P0001"));
+});
+
+test("array and function types", () => {
+  const { program, diagnostics } = parse("fn f(xs: [int], g: fn(int) -> int) -> [int] { return xs; }");
+  assert.equal(diagnostics.length, 0);
+  const fn = program.declarations[0]!;
+  if (fn.kind !== "fn_decl") return assert.fail("expected fn");
+  assert.equal(fn.params[0]!.type.kind, "array_type");
+  assert.equal(fn.params[1]!.type.kind, "fn_type");
+  assert.equal(fn.returnType?.kind, "array_type");
+});

@@ -41,10 +41,8 @@ test("numbers: ints, floats and exponents", () => {
 
 test("a dot not followed by a digit does not extend a number", () => {
   const { tokens, diagnostics } = lex("1.foo");
-  assert.deepEqual(tokens.map((t) => t.kind), ["int_lit", "ident", "eof"]);
-  // The lone '.' is an unexpected character.
-  assert.equal(diagnostics.length, 1);
-  assert.equal(diagnostics[0]!.code, "E0001");
+  assert.deepEqual(tokens.map((t) => t.kind), ["int_lit", "dot", "ident", "eof"]);
+  assert.equal(diagnostics.length, 0);
 });
 
 test("strings decode escape sequences", () => {
@@ -57,7 +55,7 @@ test("strings decode escape sequences", () => {
 });
 
 test("operators, including longest match", () => {
-  assert.deepEqual(kinds("== != <= >= && || -> + - * / % = < > !"), [
+  assert.deepEqual(kinds("== != <= >= && || -> + - * / % = < > ! ."), [
     "eq",
     "neq",
     "le",
@@ -74,6 +72,7 @@ test("operators, including longest match", () => {
     "lt",
     "gt",
     "bang",
+    "dot",
     "eof",
   ]);
 });

@@ -232,6 +232,7 @@ class Lexer {
       case "[": this.push("lbracket", start); return;
       case "]": this.push("rbracket", start); return;
       case ",": this.push("comma", start); return;
+      case ".": this.push("dot", start); return;
       case ":": this.push("colon", start); return;
       case ";": this.push("semicolon", start); return;
       default:

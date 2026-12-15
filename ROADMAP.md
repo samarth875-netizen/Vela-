@@ -6,8 +6,8 @@ closures in the VM and a mark-sweep garbage collector.
 | # | Milestone | Est. | Status |
 |---|-----------|------|--------|
 | M0 | Spec, scaffold, repo setup | 1h | done |
-| M1 | Spans, diagnostics, lexer + tests | 3h | in progress |
-| M2 | Parser, AST, error recovery + tests | 5h | |
+| M1 | Spans, diagnostics, lexer + tests | 3h | done |
+| M2 | Parser, AST, error recovery + tests | 5h | done |
 | M3 | Tree-walking interpreter | 4h | |
 | M4 | Type checker and inference | 6h | |
 | M5 | Bytecode compiler + disassembler | 6h | |

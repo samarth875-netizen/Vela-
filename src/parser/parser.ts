@@ -1,0 +1,479 @@
+import { mergeSpans } from "../span.ts";
+import { error, type Diagnostic } from "../diagnostics.ts";
+import { describeToken, type Token, type TokenKind } from "../lexer/token.ts";
+import { lex } from "../lexer/lexer.ts";
+import type {
+  ArrayLit,
+  BinaryOp,
+  Block,
+  Decl,
+  Expr,
+  FnDecl,
+  Ident,
+  IfStmt,
+  LetDecl,
+  Param,
+  Program,
+  ReturnStmt,
+  Stmt,
+  StructDecl,
+  StructFieldDecl,
+  StructFieldInit,
+  StructLit,
+  TypeExpr,
+  WhileStmt,
+} from "../ast/ast.ts";
+
+export interface ParseResult {
+  readonly program: Program;
+  readonly diagnostics: readonly Diagnostic[];
+}
+
+export function parse(source: string): ParseResult {
+  const { tokens, diagnostics } = lex(source);
+  const parser = new Parser(tokens, [...diagnostics]);
+  const program = parser.parseProgram();
+  return { program, diagnostics: parser.diagnostics };
+}
+
+const OR_OPS: ReadonlyMap<TokenKind, BinaryOp> = new Map<TokenKind, BinaryOp>([["or", "or"]]);
+const AND_OPS: ReadonlyMap<TokenKind, BinaryOp> = new Map<TokenKind, BinaryOp>([["and", "and"]]);
+const EQUALITY_OPS: ReadonlyMap<TokenKind, BinaryOp> = new Map<TokenKind, BinaryOp>([
+  ["eq", "eq"],
+  ["neq", "neq"],
+]);
+const COMPARISON_OPS: ReadonlyMap<TokenKind, BinaryOp> = new Map<TokenKind, BinaryOp>([
+  ["lt", "lt"],
+  ["le", "le"],
+  ["gt", "gt"],
+  ["ge", "ge"],
+]);
+const TERM_OPS: ReadonlyMap<TokenKind, BinaryOp> = new Map<TokenKind, BinaryOp>([
+  ["plus", "add"],
+  ["minus", "sub"],
+]);
+const FACTOR_OPS: ReadonlyMap<TokenKind, BinaryOp> = new Map<TokenKind, BinaryOp>([
+  ["star", "mul"],
+  ["slash", "div"],
+  ["percent", "mod"],
+]);
+
+class Parser {
+  private readonly tokens: readonly Token[];
+  private index = 0;
+  readonly diagnostics: Diagnostic[];
+
+  constructor(tokens: readonly Token[], diagnostics: Diagnostic[]) {
+    this.tokens = tokens;
+    this.diagnostics = diagnostics;
+  }
+
+  // -- program and declarations -------------------------------------------
+
+  parseProgram(): Program {
+    const declarations: Decl[] = [];
+    while (!this.check("eof")) {
+      const decl = this.parseDecl();
+      if (decl) declarations.push(decl);
+    }
+    const eof = this.peek();
+    return { kind: "program", declarations, span: { start: 0, end: eof.span.end } };
+  }
+
+  private parseDecl(): Decl | null {
+    const token = this.peek();
+    switch (token.kind) {
+      case "kw_fn": return this.parseFnDecl();
+      case "kw_struct": return this.parseStructDecl();
+      case "kw_let":
+      case "kw_const": return this.parseLetDecl();
+      case "eof": return null;
+      default:
+        this.error(token, `Expected a declaration, found ${describeToken(token.kind)}`);
+        this.synchronizeDecl();
+        return null;
+    }
+  }
+
+  private parseFnDecl(): FnDecl {
+    const start = this.advance(); // 'fn'
+    const name = this.parseIdent("Expected a function name");
+    this.expect("lparen", "Expected '(' after function name");
+    const params: Param[] = [];
+    if (!this.check("rparen")) {
+      do {
+        const paramName = this.parseIdent("Expected a parameter name");
+        this.expect("colon", "Expected ':' after parameter name");
+        const type = this.parseType();
+        params.push({ kind: "param", name: paramName, type, span: mergeSpans(paramName.span, type.span) });
+      } while (this.match("comma"));
+    }
+    this.expect("rparen", "Expected ')' after parameters");
+    let returnType: TypeExpr | null = null;
+    if (this.match("arrow")) returnType = this.parseType();
+    const body = this.parseBlock();
+    return {
+      kind: "fn_decl",
+      name,
+      params,
+      returnType,
+      body,
+      span: mergeSpans(start.span, body.span),
+    };
+  }
+
+  private parseStructDecl(): StructDecl {
+    const start = this.advance(); // 'struct'
+    const name = this.parseIdent("Expected a struct name");
+    this.expect("lbrace", "Expected '{' after struct name");
+    const fields: StructFieldDecl[] = [];
+    while (!this.check("rbrace") && !this.check("eof")) {
+      const fieldName = this.parseIdent("Expected a field name");
+      this.expect("colon", "Expected ':' after field name");
+      const type = this.parseType();
+      this.expect("semicolon", "Expected ';' after field declaration");
+      fields.push({
+        kind: "field_decl",
+        name: fieldName,
+        type,
+        span: mergeSpans(fieldName.span, type.span),
+      });
+    }
+    const close = this.expect("rbrace", "Expected '}' after struct fields");
+    return { kind: "struct_decl", name, fields, span: mergeSpans(start.span, close.span) };
+  }
+
+  private parseLetDecl(): LetDecl {
+    const start = this.advance(); // 'let' or 'const'
+    const name = this.parseIdent("Expected a name after 'let'");
+    let typeAnnotation: TypeExpr | null = null;
+    if (this.match("colon")) typeAnnotation = this.parseType();
+    this.expect("assign", "Expected '=' in let declaration");
+    const initializer = this.parseExpression();
+    const semi = this.expect("semicolon", "Expected ';' after let declaration");
+    return {
+      kind: "let_decl",
+      isConst: start.kind === "kw_const",
+      name,
+      typeAnnotation,
+      initializer,
+      span: mergeSpans(start.span, semi.span),
+    };
+  }
+
+  // -- statements ---------------------------------------------------------
+
+  private parseBlock(): Block {
+    const open = this.expect("lbrace", "Expected '{'");
+    const statements: Stmt[] = [];
+    while (!this.check("rbrace") && !this.check("eof")) {
+      const before = this.index;
+      const stmt = this.parseStatement();
+      statements.push(stmt);
+      if (this.index === before) this.advance(); // guarantee progress
+    }
+    const close = this.expect("rbrace", "Expected '}'");
+    return { kind: "block", statements, span: mergeSpans(open.span, close.span) };
+  }
+
+  private parseStatement(): Stmt {
+    if (this.check("kw_let") || this.check("kw_const")) return this.parseLetDecl();
+    if (this.check("kw_if")) return this.parseIfStmt();
+    if (this.check("kw_while")) return this.parseWhileStmt();
+    if (this.check("kw_return")) return this.parseReturnStmt();
+    if (this.check("lbrace")) return this.parseBlock();
+
+    const expression = this.parseExpression();
+    const semi = this.expect("semicolon", "Expected ';' after expression");
+    return { kind: "expr_stmt", expression, span: mergeSpans(expression.span, semi.span) };
+  }
+
+  private parseIfStmt(): IfStmt {
+    const start = this.advance(); // 'if'
+    const condition = this.parseExpression();
+    const thenBranch = this.parseBlock();
+    let elseBranch: Block | IfStmt | null = null;
+    if (this.match("kw_else")) {
+      elseBranch = this.check("kw_if") ? this.parseIfStmt() : this.parseBlock();
+    }
+    return {
+      kind: "if_stmt",
+      condition,
+      thenBranch,
+      elseBranch,
+      span: mergeSpans(start.span, (elseBranch ?? thenBranch).span),
+    };
+  }
+
+  private parseWhileStmt(): WhileStmt {
+    const start = this.advance(); // 'while'
+    const condition = this.parseExpression();
+    const body = this.parseBlock();
+    return { kind: "while_stmt", condition, body, span: mergeSpans(start.span, body.span) };
+  }
+
+  private parseReturnStmt(): ReturnStmt {
+    const start = this.advance(); // 'return'
+    const value = this.check("semicolon") ? null : this.parseExpression();
+    const semi = this.expect("semicolon", "Expected ';' after return");
+    return { kind: "return_stmt", value, span: mergeSpans(start.span, semi.span) };
+  }
+
+  // -- expressions ---------------------------------------------------------
+
+  private parseExpression(): Expr {
+    return this.parseAssignment();
+  }
+
+  private parseAssignment(): Expr {
+    const target = this.parseOr();
+    if (this.match("assign")) {
+      const value = this.parseAssignment();
+      return { kind: "assign", target, value, span: mergeSpans(target.span, value.span) };
+    }
+    return target;
+  }
+
+  private parseOr(): Expr {
+    return this.parseBinary(() => this.parseAnd(), OR_OPS);
+  }
+
+  private parseAnd(): Expr {
+    return this.parseBinary(() => this.parseEquality(), AND_OPS);
+  }
+
+  private parseEquality(): Expr {
+    return this.parseBinary(() => this.parseComparison(), EQUALITY_OPS);
+  }
+
+  private parseComparison(): Expr {
+    return this.parseBinary(() => this.parseTerm(), COMPARISON_OPS);
+  }
+
+  private parseTerm(): Expr {
+    return this.parseBinary(() => this.parseFactor(), TERM_OPS);
+  }
+
+  private parseFactor(): Expr {
+    return this.parseBinary(() => this.parseUnary(), FACTOR_OPS);
+  }
+
+  private parseBinary(next: () => Expr, operators: ReadonlyMap<TokenKind, BinaryOp>): Expr {
+    let left = next();
+    for (;;) {
+      const op = operators.get(this.peek().kind);
+      if (!op) return left;
+      this.advance();
+      const right = next();
+      left = { kind: "binary", op, left, right, span: mergeSpans(left.span, right.span) };
+    }
+  }
+
+  private parseUnary(): Expr {
+    if (this.match("bang")) {
+      const op = this.previous();
+      const operand = this.parseUnary();
+      return { kind: "unary", op: "not", operand, span: mergeSpans(op.span, operand.span) };
+    }
+    if (this.match("minus")) {
+      const op = this.previous();
+      const operand = this.parseUnary();
+      return { kind: "unary", op: "neg", operand, span: mergeSpans(op.span, operand.span) };
+    }
+    return this.parsePostfix();
+  }
+
+  private parsePostfix(): Expr {
+    let expr = this.parsePrimary();
+    for (;;) {
+      if (this.match("lparen")) {
+        const args = this.parseExprList("rparen", "Expected ')' after arguments");
+        expr = { kind: "call", callee: expr, args, span: mergeSpans(expr.span, this.previous().span) };
+      } else if (this.match("lbracket")) {
+        const index = this.parseExpression();
+        this.expect("rbracket", "Expected ']' after index expression");
+        expr = { kind: "index", object: expr, index, span: mergeSpans(expr.span, this.previous().span) };
+      } else if (this.match("dot")) {
+        const field = this.parseIdent("Expected a field name after '.'");
+        expr = { kind: "field", object: expr, field, span: mergeSpans(expr.span, field.span) };
+      } else {
+        return expr;
+      }
+    }
+  }
+
+  private parsePrimary(): Expr {
+    const token = this.peek();
+    switch (token.kind) {
+      case "int_lit":
+        this.advance();
+        return { kind: "int_lit", value: Number(token.value ?? 0), span: token.span };
+      case "float_lit":
+        this.advance();
+        return { kind: "float_lit", value: Number(token.value ?? 0), span: token.span };
+      case "string_lit":
+        this.advance();
+        return { kind: "string_lit", value: String(token.value ?? ""), span: token.span };
+      case "kw_true":
+      case "kw_false":
+        this.advance();
+        return { kind: "bool_lit", value: token.kind === "kw_true", span: token.span };
+      case "ident":
+        if (this.looksLikeStructLiteral()) return this.parseStructLiteral();
+        this.advance();
+        return { kind: "ident_expr", name: token.lexeme, span: token.span };
+      case "lparen": {
+        const open = this.advance();
+        const expression = this.parseExpression();
+        const close = this.expect("rparen", "Expected ')' after expression");
+        return { kind: "paren", expression, span: mergeSpans(open.span, close.span) };
+      }
+      case "lbracket":
+        return this.parseArrayLiteral();
+      default:
+        this.error(token, `Expected an expression, found ${describeToken(token.kind)}`);
+        return { kind: "error_expr", span: token.span };
+    }
+  }
+
+  private parseExprList(close: TokenKind, message: string): Expr[] {
+    const items: Expr[] = [];
+    if (!this.check(close)) {
+      do {
+        items.push(this.parseExpression());
+      } while (this.match("comma") && !this.check(close));
+    }
+    this.expect(close, message);
+    return items;
+  }
+
+  private parseArrayLiteral(): ArrayLit {
+    const open = this.advance(); // '['
+    const elements = this.parseExprList("rbracket", "Expected ']' after array literal");
+    return { kind: "array_lit", elements, span: mergeSpans(open.span, this.previous().span) };
+  }
+
+  /**
+   * Distinguishes `Name { field: value }` from a block following an
+   * identifier, e.g. in `if cond { ... }`.
+   */
+  private looksLikeStructLiteral(): boolean {
+    return (
+      this.check("ident") &&
+      this.peek(1).kind === "lbrace" &&
+      this.peek(2).kind === "ident" &&
+      this.peek(3).kind === "colon"
+    );
+  }
+
+  private parseStructLiteral(): StructLit {
+    const typeName = this.parseIdent("Expected a struct name");
+    this.expect("lbrace", "Expected '{' after struct name");
+    const fields: StructFieldInit[] = [];
+    if (!this.check("rbrace")) {
+      do {
+        const name = this.parseIdent("Expected a field name");
+        this.expect("colon", "Expected ':' after field name");
+        const value = this.parseExpression();
+        fields.push({ kind: "field_init", name, value, span: mergeSpans(name.span, value.span) });
+      } while (this.match("comma") && !this.check("rbrace"));
+    }
+    const close = this.expect("rbrace", "Expected '}' after struct literal");
+    return { kind: "struct_lit", typeName, fields, span: mergeSpans(typeName.span, close.span) };
+  }
+
+  // -- types ---------------------------------------------------------------
+
+  private parseType(): TypeExpr {
+    const token = this.peek();
+    if (token.kind === "ident") {
+      this.advance();
+      return { kind: "named_type", name: token.lexeme, span: token.span };
+    }
+    if (this.match("lbracket")) {
+      const open = this.previous();
+      const element = this.parseType();
+      const close = this.expect("rbracket", "Expected ']' after array type");
+      return { kind: "array_type", element, span: mergeSpans(open.span, close.span) };
+    }
+    if (this.match("kw_fn")) {
+      const start = this.previous();
+      this.expect("lparen", "Expected '(' in function type");
+      const params: TypeExpr[] = [];
+      if (!this.check("rparen")) {
+        do {
+          params.push(this.parseType());
+        } while (this.match("comma"));
+      }
+      this.expect("rparen", "Expected ')' in function type");
+      this.expect("arrow", "Expected '->' in function type");
+      const result = this.parseType();
+      return { kind: "fn_type", params, result, span: mergeSpans(start.span, result.span) };
+    }
+    this.error(token, "Expected a type");
+    return { kind: "named_type", name: "<error>", span: token.span };
+  }
+
+  // -- token helpers ---------------------------------------------------------
+
+  private peek(ahead = 0): Token {
+    const index = Math.min(this.index + ahead, this.tokens.length - 1);
+    return this.tokens[index]!;
+  }
+
+  private previous(): Token {
+    return this.tokens[Math.max(0, this.index - 1)]!;
+  }
+
+  private check(kind: TokenKind): boolean {
+    return this.peek().kind === kind;
+  }
+
+  private advance(): Token {
+    const token = this.peek();
+    if (!this.check("eof")) this.index += 1;
+    return token;
+  }
+
+  private match(...kinds: readonly TokenKind[]): boolean {
+    if (kinds.includes(this.peek().kind)) {
+      this.advance();
+      return true;
+    }
+    return false;
+  }
+
+  private expect(kind: TokenKind, message: string): Token {
+    if (this.check(kind)) return this.advance();
+    const token = this.peek();
+    this.error(token, message);
+    return { kind, lexeme: "", span: { start: token.span.start, end: token.span.start } };
+  }
+
+  private parseIdent(message: string): Ident {
+    if (this.check("ident")) {
+      const token = this.advance();
+      return { kind: "ident", name: token.lexeme, span: token.span };
+    }
+    this.error(this.peek(), message);
+    return { kind: "ident", name: "<error>", span: this.peek().span };
+  }
+
+  private error(token: Token, message: string): void {
+    this.diagnostics.push(error("P0001", message, token.span));
+  }
+
+  private synchronizeDecl(): void {
+    while (!this.check("eof")) {
+      switch (this.peek().kind) {
+        case "kw_fn":
+        case "kw_struct":
+        case "kw_let":
+        case "kw_const":
+          return;
+        default:
+          this.advance();
+      }
+    }
+  }
+}
