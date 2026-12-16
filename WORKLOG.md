@@ -42,3 +42,4 @@ configured, and recorded manually here per session.
 | 2026-12-16 | Developer experience | 3 | Formatter: comment-preserving token printer, canonical spacing/indentation, `vela fmt --write/--check`, tests |
 | 2026-12-16 | Developer experience | 2 | Docs generator: doc-comment association, Markdown for types/functions, `vela doc --out`, tests |
 | 2026-12-16 | Developer experience | 3 | Persistent REPL: checker and VM sessions, rebinding via `forget`, expression echoing, statement wrapping |
+| 2026-12-16 | Quality | 2 | Bounded string interning with an identity fast path, spec conformance suite tied to SPEC.md |

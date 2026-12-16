@@ -122,8 +122,16 @@ export function boolVal(value: boolean): BoolValue {
   return { kind: "bool", value };
 }
 
+/** Interned strings: identical text reuses one value, up to a bound. */
+const stringPool = new Map<string, StringValue>();
+const STRING_POOL_LIMIT = 10_000;
+
 export function stringVal(value: string): StringValue {
-  return { kind: "string", value };
+  const pooled = stringPool.get(value);
+  if (pooled !== undefined) return pooled;
+  const created: StringValue = { kind: "string", value };
+  if (stringPool.size < STRING_POOL_LIMIT) stringPool.set(value, created);
+  return created;
 }
 
 export function arrayVal(elements: Value[]): ArrayValue {
@@ -194,6 +202,7 @@ export function showValue(value: Value): string {
 }
 
 export function valuesEqual(a: Value, b: Value): boolean {
+  if (a === b) return true;
   if (isNumeric(a) && isNumeric(b)) return a.value === b.value;
   if (a.kind !== b.kind) return false;
   switch (a.kind) {
