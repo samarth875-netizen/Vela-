@@ -4,7 +4,9 @@ import { lex } from "../../src/lexer/lexer.ts";
 import { renderDiagnostic } from "../../src/diagnostics.ts";
 
 function kinds(source: string): string[] {
-  return lex(source).tokens.map((t) => t.kind);
+  return lex(source)
+    .tokens.filter((t) => t.kind !== "newline")
+    .map((t) => t.kind);
 }
 
 test("empty input yields only eof", () => {
@@ -31,6 +33,7 @@ test("numbers: ints, floats and exponents", () => {
     "float_lit",
     "float_lit",
     "float_lit",
+    "newline",
     "eof",
   ]);
   assert.deepEqual(
@@ -41,7 +44,7 @@ test("numbers: ints, floats and exponents", () => {
 
 test("a dot not followed by a digit does not extend a number", () => {
   const { tokens, diagnostics } = lex("1.foo");
-  assert.deepEqual(tokens.map((t) => t.kind), ["int_lit", "dot", "ident", "eof"]);
+  assert.deepEqual(tokens.map((t) => t.kind), ["int_lit", "dot", "ident", "newline", "eof"]);
   assert.equal(diagnostics.length, 0);
 });
 
@@ -145,4 +148,31 @@ test("diagnostic rendering includes the position and a caret", () => {
   const rendered = renderDiagnostic(source, diagnostics[0]!);
   assert.match(rendered, /1:9/);
   assert.match(rendered, /\^/);
+});
+
+test("indentation produces indent and dedent tokens", () => {
+  const { tokens, diagnostics } = lex("fn f():\n  let x = 1\n  let y = 2\nlet z = 3\n");
+  assert.equal(diagnostics.length, 0);
+  const structural = tokens
+    .filter((t) => t.kind === "indent" || t.kind === "dedent")
+    .map((t) => t.kind);
+  assert.deepEqual(structural, ["indent", "dedent"]);
+});
+
+test("def, elif and # comments", () => {
+  const { tokens, diagnostics } = lex("def f():\n  # comment\n  return 1\n");
+  assert.equal(diagnostics.length, 0);
+  const actual = tokens.filter((t) => t.kind !== "newline").map((t) => t.kind);
+  assert.deepEqual(actual, [
+    "kw_fn",
+    "ident",
+    "lparen",
+    "rparen",
+    "colon",
+    "indent",
+    "kw_return",
+    "int_lit",
+    "dedent",
+    "eof",
+  ]);
 });

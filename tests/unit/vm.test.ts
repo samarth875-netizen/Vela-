@@ -211,6 +211,25 @@ test("generic functions agree", () => {
   );
 });
 
+test("python-style source agrees", () => {
+  assert.deepEqual(
+    agree(`
+def add(a: int, b: int) -> int:
+  return a + b
+
+def main():
+  let x = 1
+  if x < 2:
+    print(add(x, 3))
+  elif x == 2:
+    print("two")
+  else:
+    print("big")
+`),
+    ["4"],
+  );
+});
+
 test("both backends report the same error for division by zero", () => {
   const { program } = parse("fn main() { print(1 / 0); }");
   const interpreted = errorFrom(() => runProgram(program));

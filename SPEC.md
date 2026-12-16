@@ -77,6 +77,33 @@ primary    := INT | FLOAT | STRING | 'true' | 'false'
             | IDENT | '(' expr ')' | arrayLit | structLit
 ```
 
+### Indentation syntax
+
+Blocks can be written in brace style (`{ ... }` with `;` terminators) or in
+Python style:
+
+```python
+struct Point:
+  x: int
+  y: int
+
+def manhattan(p: Point) -> int:
+  return abs(p.x) + abs(p.y)
+
+def main():
+  let p = Point { x: -3, y: 4 }
+  if p.x < 0:
+    print("left")
+  elif p.x == 0:
+    print("origin")
+  else:
+    print(manhattan(p))
+```
+
+In Python style, `:` plus indentation replaces braces, newlines terminate
+statements, `def` is a synonym for `fn`, `elif` is `else if`, and `#` starts a
+line comment. Indented blocks cannot be nested inside brace blocks.
+
 ## Semantics
 
 - Lexical scoping; functions are first-class values, and nested functions

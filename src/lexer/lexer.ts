@@ -11,11 +11,22 @@ export function lex(source: string): LexResult {
   return new Lexer(source).run();
 }
 
+/**
+ * Lexer with Python-style significant indentation. INDENT/DEDENT/NEWLINE
+ * tokens are only produced outside brackets, so brace-style code keeps the
+ * flat token stream it always had.
+ */
 class Lexer {
   private readonly source: string;
   private pos = 0;
   private readonly tokens: Token[] = [];
   private readonly diagnostics: Diagnostic[] = [];
+  private readonly indentStack: number[] = [0];
+  private bracketDepth = 0;
+  private atLineStart = true;
+  private lineHasToken = false;
+  private indentExpected = false;
+  private lastTokenKind: TokenKind | null = null;
 
   constructor(source: string) {
     this.source = source;
@@ -23,31 +34,94 @@ class Lexer {
 
   run(): LexResult {
     while (!this.atEnd()) {
-      this.skipTrivia();
-      if (this.atEnd()) break;
+      if (this.atLineStart && this.bracketDepth === 0 && (this.indentStack.length > 1 || this.indentExpected)) {
+        this.handleIndentation();
+        if (this.atEnd()) break;
+      }
+      const c = this.peek();
+      if (c === " " || c === "\t" || c === "\r") {
+        this.pos += 1;
+        continue;
+      }
+      if (c === "\n") {
+        this.pos += 1;
+        if (this.bracketDepth === 0 && this.lineHasToken) {
+          this.indentExpected = this.lastTokenKind === "colon";
+          this.pushAt("newline", this.pos - 1, this.pos);
+          this.lineHasToken = false;
+        }
+        this.atLineStart = true;
+        continue;
+      }
+      if (c === "#" || (c === "/" && this.peek(1) === "/")) {
+        while (!this.atEnd() && this.peek() !== "\n") this.pos += 1;
+        continue;
+      }
+      if (c === "/" && this.peek(1) === "*") {
+        this.skipBlockComment();
+        continue;
+      }
       this.scanToken();
+      this.lineHasToken = true;
+      this.atLineStart = false;
+    }
+
+    if (this.lineHasToken) {
+      this.indentExpected = this.lastTokenKind === "colon";
+      this.pushAt("newline", this.pos, this.pos);
+    }
+    while (this.indentStack.length > 1) {
+      this.indentStack.pop();
+      this.pushAt("dedent", this.pos, this.pos);
     }
     this.tokens.push({ kind: "eof", lexeme: "", span: { start: this.pos, end: this.pos } });
     return { tokens: this.tokens, diagnostics: this.diagnostics };
   }
 
-  // -- trivia -----------------------------------------------------------
+  // -- indentation ----------------------------------------------------------
 
-  private skipTrivia(): void {
+  /** Emits INDENT/DEDENT for the next code line, skipping blank and comment lines. */
+  private handleIndentation(): void {
     for (;;) {
-      const c = this.peek();
-      if (c === " " || c === "\t" || c === "\r" || c === "\n") {
+      const lineStart = this.pos;
+      let indent = 0;
+      while (this.peek() === " " || this.peek() === "\t") {
+        indent += this.peek() === "\t" ? 8 : 1;
         this.pos += 1;
-      } else if (c === "/" && this.peek(1) === "/") {
-        this.pos += 2;
-        while (!this.atEnd() && this.peek() !== "\n") this.pos += 1;
-      } else if (c === "/" && this.peek(1) === "*") {
-        this.skipBlockComment();
-      } else {
-        return;
       }
+      const c = this.peek();
+      if (c === "\n" || c === "\r") {
+        if (c === "\r") this.pos += 1;
+        if (this.peek() === "\n") this.pos += 1;
+        continue;
+      }
+      if (c === "#" || (c === "/" && this.peek(1) === "/")) {
+        while (!this.atEnd() && this.peek() !== "\n") this.pos += 1;
+        if (!this.atEnd()) this.pos += 1;
+        continue;
+      }
+      if (this.atEnd()) return;
+
+      const current = this.indentStack[this.indentStack.length - 1]!;
+      if (indent > current) {
+        this.indentStack.push(indent);
+        this.pushAt("indent", lineStart, lineStart);
+      } else if (indent < current) {
+        while (this.indentStack.length > 1 && this.indentStack[this.indentStack.length - 1]! > indent) {
+          this.indentStack.pop();
+          this.pushAt("dedent", lineStart, lineStart);
+        }
+        if (this.indentStack[this.indentStack.length - 1] !== indent) {
+          this.diagnostics.push(error("E0006", "Inconsistent indentation", { start: lineStart, end: this.pos }));
+        }
+      }
+      this.atLineStart = false;
+      this.indentExpected = false;
+      return;
     }
   }
+
+  // -- trivia ---------------------------------------------------------------
 
   private skipBlockComment(): void {
     const start = this.pos;
@@ -70,7 +144,7 @@ class Lexer {
     }
   }
 
-  // -- token dispatch -----------------------------------------------------
+  // -- token dispatch ---------------------------------------------------------
 
   private scanToken(): void {
     const c = this.peek();
@@ -225,12 +299,12 @@ class Lexer {
           this.diagnostics.push(error("E0005", "Expected '||'", { start, end: this.pos }));
         }
         return;
-      case "(": this.push("lparen", start); return;
-      case ")": this.push("rparen", start); return;
-      case "{": this.push("lbrace", start); return;
-      case "}": this.push("rbrace", start); return;
-      case "[": this.push("lbracket", start); return;
-      case "]": this.push("rbracket", start); return;
+      case "(": this.bracketDepth += 1; this.push("lparen", start); return;
+      case ")": this.bracketDepth = Math.max(0, this.bracketDepth - 1); this.push("rparen", start); return;
+      case "{": this.bracketDepth += 1; this.push("lbrace", start); return;
+      case "}": this.bracketDepth = Math.max(0, this.bracketDepth - 1); this.push("rbrace", start); return;
+      case "[": this.bracketDepth += 1; this.push("lbracket", start); return;
+      case "]": this.bracketDepth = Math.max(0, this.bracketDepth - 1); this.push("rbracket", start); return;
       case ",": this.push("comma", start); return;
       case ".": this.push("dot", start); return;
       case ":": this.push("colon", start); return;
@@ -240,12 +314,18 @@ class Lexer {
     }
   }
 
-  // -- helpers ------------------------------------------------------------
+  // -- helpers -----------------------------------------------------------------
 
   private push(kind: TokenKind, start: number, value?: number | string): void {
     const at: Span = { start, end: this.pos };
     const lexeme = this.source.slice(start, this.pos);
     this.tokens.push(value === undefined ? { kind, lexeme, span: at } : { kind, lexeme, span: at, value });
+    this.lastTokenKind = kind;
+  }
+
+  private pushAt(kind: TokenKind, start: number, end: number): void {
+    this.tokens.push({ kind, lexeme: "", span: { start, end } });
+    this.lastTokenKind = kind;
   }
 
   private atEnd(): boolean {

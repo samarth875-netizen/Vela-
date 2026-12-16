@@ -16,6 +16,7 @@ interpreter, bytecode compiler, stack VM, optimizer, CLI and REPL.
 
 - `int`, `float`, `bool` and `string` values, arrays, structs and functions
 - nested functions with closures that capture and mutate outer locals
+- Python-style indentation syntax (`def`, `elif`, `#`, no braces or semicolons)
 - `let`/`const` bindings, `if`/`else`, `while`, `return`
 - generic functions (`fn id<T>(x: T) -> T`) instantiated per call site
 - mark-sweep garbage collector over the VM's heap objects

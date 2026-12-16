@@ -19,3 +19,4 @@ configured, and recorded manually here per session.
 | 2026-12-15 | Full scope | 4 | Closures: nested function declarations, upvalue cells, capture resolution, CLOSE_LOCAL, dual-backend tests |
 | 2026-12-15 | Full scope | 4 | Generics: type parameters, rigid checking in bodies, per-call-site instantiation, scheme bindings, tests |
 | 2026-12-15 | Full scope | 3 | Mark-sweep GC: heap registry, root scanning (stack/globals/frames/upvalues), collection stats, survival tests |
+| 2026-12-16 | Python-style syntax | 3 | Indentation blocks (NEWLINE/INDENT/DEDENT), `def`/`elif`/`#` aliases, newline terminators, Python-style structs, example + golden test |

@@ -1,4 +1,4 @@
-import { mergeSpans } from "../span.ts";
+import { mergeSpans, type Span } from "../span.ts";
 import { error, type Diagnostic } from "../diagnostics.ts";
 import { describeToken, type Token, type TokenKind } from "../lexer/token.ts";
 import { lex } from "../lexer/lexer.ts";
@@ -73,6 +73,10 @@ class Parser {
   parseProgram(): Program {
     const declarations: Decl[] = [];
     while (!this.check("eof")) {
+      if (this.check("newline")) {
+        this.advance();
+        continue;
+      }
       const decl = this.parseDecl();
       if (decl) declarations.push(decl);
     }
@@ -133,22 +137,47 @@ class Parser {
   private parseStructDecl(): StructDecl {
     const start = this.advance(); // 'struct'
     const name = this.parseIdent("Expected a struct name");
-    this.expect("lbrace", "Expected '{' after struct name");
     const fields: StructFieldDecl[] = [];
-    while (!this.check("rbrace") && !this.check("eof")) {
-      const fieldName = this.parseIdent("Expected a field name");
-      this.expect("colon", "Expected ':' after field name");
-      const type = this.parseType();
-      this.expect("semicolon", "Expected ';' after field declaration");
-      fields.push({
-        kind: "field_decl",
-        name: fieldName,
-        type,
-        span: mergeSpans(fieldName.span, type.span),
-      });
+    let end: Span;
+
+    if (this.check("colon")) {
+      this.advance();
+      this.expect("newline", "Expected a newline after ':'");
+      this.skipNewlines();
+      this.expect("indent", "Expected an indented field list");
+      for (;;) {
+        this.skipNewlines();
+        if (this.check("dedent") || this.check("eof")) break;
+        const fieldName = this.parseIdent("Expected a field name");
+        this.expect("colon", "Expected ':' after field name");
+        const type = this.parseType();
+        this.endStatement();
+        fields.push({
+          kind: "field_decl",
+          name: fieldName,
+          type,
+          span: mergeSpans(fieldName.span, type.span),
+        });
+      }
+      end = this.expect("dedent", "Expected the end of the field list").span;
+    } else {
+      this.expect("lbrace", "Expected '{' or ':' after struct name");
+      while (!this.check("rbrace") && !this.check("eof")) {
+        const fieldName = this.parseIdent("Expected a field name");
+        this.expect("colon", "Expected ':' after field name");
+        const type = this.parseType();
+        this.expect("semicolon", "Expected ';' after field declaration");
+        fields.push({
+          kind: "field_decl",
+          name: fieldName,
+          type,
+          span: mergeSpans(fieldName.span, type.span),
+        });
+      }
+      end = this.expect("rbrace", "Expected '}' after struct fields").span;
     }
-    const close = this.expect("rbrace", "Expected '}' after struct fields");
-    return { kind: "struct_decl", name, fields, span: mergeSpans(start.span, close.span) };
+
+    return { kind: "struct_decl", name, fields, span: mergeSpans(start.span, end) };
   }
 
   private parseLetDecl(): LetDecl {
@@ -158,20 +187,25 @@ class Parser {
     if (this.match("colon")) typeAnnotation = this.parseType();
     this.expect("assign", "Expected '=' in let declaration");
     const initializer = this.parseExpression();
-    const semi = this.expect("semicolon", "Expected ';' after let declaration");
+    const end = this.endStatement();
     return {
       kind: "let_decl",
       isConst: start.kind === "kw_const",
       name,
       typeAnnotation,
       initializer,
-      span: mergeSpans(start.span, semi.span),
+      span: mergeSpans(start.span, end),
     };
   }
 
   // -- statements ---------------------------------------------------------
 
   private parseBlock(): Block {
+    if (this.check("colon")) return this.parseIndentedBlock();
+    return this.parseBraceBlock();
+  }
+
+  private parseBraceBlock(): Block {
     const open = this.expect("lbrace", "Expected '{'");
     const statements: Stmt[] = [];
     while (!this.check("rbrace") && !this.check("eof")) {
@@ -184,6 +218,23 @@ class Parser {
     return { kind: "block", statements, span: mergeSpans(open.span, close.span) };
   }
 
+  private parseIndentedBlock(): Block {
+    const colon = this.advance(); // ':'
+    this.expect("newline", "Expected a newline after ':'");
+    this.skipNewlines();
+    this.expect("indent", "Expected an indented block");
+    const statements: Stmt[] = [];
+    for (;;) {
+      this.skipNewlines();
+      if (this.check("dedent") || this.check("eof")) break;
+      const before = this.index;
+      statements.push(this.parseStatement());
+      if (this.index === before) this.advance(); // guarantee progress
+    }
+    const dedent = this.expect("dedent", "Expected the end of the indented block");
+    return { kind: "block", statements, span: mergeSpans(colon.span, dedent.span) };
+  }
+
   private parseStatement(): Stmt {
     if (this.check("kw_let") || this.check("kw_const")) return this.parseLetDecl();
     if (this.check("kw_fn")) return this.parseFnDecl();
@@ -193,16 +244,18 @@ class Parser {
     if (this.check("lbrace")) return this.parseBlock();
 
     const expression = this.parseExpression();
-    const semi = this.expect("semicolon", "Expected ';' after expression");
-    return { kind: "expr_stmt", expression, span: mergeSpans(expression.span, semi.span) };
+    const end = this.endStatement();
+    return { kind: "expr_stmt", expression, span: mergeSpans(expression.span, end) };
   }
 
-  private parseIfStmt(): IfStmt {
-    const start = this.advance(); // 'if'
+  private parseIfStmt(start = this.advance()): IfStmt {
     const condition = this.parseExpression();
     const thenBranch = this.parseBlock();
     let elseBranch: Block | IfStmt | null = null;
-    if (this.match("kw_else")) {
+    if (this.check("kw_elif")) {
+      const elifToken = this.advance();
+      elseBranch = this.parseIfStmt(elifToken);
+    } else if (this.match("kw_else")) {
       elseBranch = this.check("kw_if") ? this.parseIfStmt() : this.parseBlock();
     }
     return {
@@ -223,9 +276,11 @@ class Parser {
 
   private parseReturnStmt(): ReturnStmt {
     const start = this.advance(); // 'return'
-    const value = this.check("semicolon") ? null : this.parseExpression();
-    const semi = this.expect("semicolon", "Expected ';' after return");
-    return { kind: "return_stmt", value, span: mergeSpans(start.span, semi.span) };
+    const value = this.check("semicolon") || this.check("newline") || this.check("dedent") || this.check("rbrace")
+      ? null
+      : this.parseExpression();
+    const end = this.endStatement();
+    return { kind: "return_stmt", value, span: mergeSpans(start.span, end) };
   }
 
   // -- expressions ---------------------------------------------------------
@@ -237,6 +292,7 @@ class Parser {
   private parseAssignment(): Expr {
     const target = this.parseOr();
     if (this.match("assign")) {
+      this.skipNewlines();
       const value = this.parseAssignment();
       return { kind: "assign", target, value, span: mergeSpans(target.span, value.span) };
     }
@@ -273,6 +329,7 @@ class Parser {
       const op = operators.get(this.peek().kind);
       if (!op) return left;
       this.advance();
+      this.skipNewlines();
       const right = next();
       left = { kind: "binary", op, left, right, span: mergeSpans(left.span, right.span) };
     }
@@ -450,6 +507,28 @@ class Parser {
       return true;
     }
     return false;
+  }
+
+  private skipNewlines(): void {
+    while (this.check("newline")) this.advance();
+  }
+
+  /** Consumes a statement terminator: ';', a newline, or a block boundary. */
+  private endStatement(): Span {
+    if (this.match("semicolon")) {
+      const semi = this.previous();
+      this.skipNewlines();
+      return semi.span;
+    }
+    if (this.check("newline")) {
+      this.skipNewlines();
+      return this.previous().span;
+    }
+    if (this.check("rbrace") || this.check("dedent") || this.check("eof")) {
+      return this.peek().span;
+    }
+    this.error(this.peek(), "Expected ';' or a newline after statement");
+    return this.peek().span;
   }
 
   private expect(kind: TokenKind, message: string): Token {

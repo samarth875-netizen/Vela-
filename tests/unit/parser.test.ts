@@ -130,7 +130,7 @@ test("error recovery keeps parsing later declarations", () => {
 });
 
 test("missing semicolon reports a diagnostic", () => {
-  const { diagnostics } = parse("fn f() { let x = 1 }");
+  const { diagnostics } = parse("fn f() { let x = 1 let y = 2; }");
   assert.ok(diagnostics.some((d) => d.code === "P0001"));
 });
 
@@ -151,4 +151,34 @@ test("generic function type parameters", () => {
   if (fn.kind !== "fn_decl") return assert.fail("expected fn");
   assert.equal(fn.typeParams.length, 1);
   assert.equal(fn.typeParams[0]!.name, "T");
+});
+
+test("python-style indentation parses", () => {
+  const { program, diagnostics } = parse("def add(a: int, b: int) -> int:\n  return a + b\n");
+  assert.equal(diagnostics.length, 0);
+  const fn = program.declarations[0]!;
+  assert.equal(fn.kind, "fn_decl");
+  if (fn.kind !== "fn_decl") return;
+  assert.equal(fn.body.statements.length, 1);
+});
+
+test("python-style if / elif / else", () => {
+  const { program, diagnostics } = parse(
+    'def f(x: int):\n  if x < 0:\n    print("neg")\n  elif x == 0:\n    print("zero")\n  else:\n    print("pos")\n',
+  );
+  assert.equal(diagnostics.length, 0);
+  const fn = program.declarations[0]!;
+  if (fn.kind !== "fn_decl") return assert.fail("expected fn");
+  const ifStmt = fn.body.statements[0]!;
+  assert.equal(ifStmt.kind, "if_stmt");
+  if (ifStmt.kind !== "if_stmt") return;
+  assert.equal(ifStmt.elseBranch?.kind, "if_stmt");
+});
+
+test("python-style struct declaration", () => {
+  const { program, diagnostics } = parse("struct Point:\n  x: int\n  y: int\n");
+  assert.equal(diagnostics.length, 0);
+  const decl = program.declarations[0]!;
+  if (decl.kind !== "struct_decl") return assert.fail("expected struct");
+  assert.equal(decl.fields.length, 2);
 });

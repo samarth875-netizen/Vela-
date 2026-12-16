@@ -6,12 +6,17 @@ export type TokenKind =
   | "float_lit"
   | "string_lit"
   | "ident"
+  // structure
+  | "newline"
+  | "indent"
+  | "dedent"
   // keywords
   | "kw_let"
   | "kw_const"
   | "kw_fn"
   | "kw_if"
   | "kw_else"
+  | "kw_elif"
   | "kw_while"
   | "kw_return"
   | "kw_struct"
@@ -59,8 +64,10 @@ export const KEYWORDS: ReadonlyMap<string, TokenKind> = new Map<string, TokenKin
   ["let", "kw_let"],
   ["const", "kw_const"],
   ["fn", "kw_fn"],
+  ["def", "kw_fn"],
   ["if", "kw_if"],
   ["else", "kw_else"],
+  ["elif", "kw_elif"],
   ["while", "kw_while"],
   ["return", "kw_return"],
   ["struct", "kw_struct"],
@@ -105,6 +112,9 @@ export function describeToken(kind: TokenKind): string {
     case "comma": return "','";
     case "colon": return "':'";
     case "semicolon": return "';'";
+    case "newline": return "newline";
+    case "indent": return "indentation";
+    case "dedent": return "end of block";
   }
   return kind;
 }

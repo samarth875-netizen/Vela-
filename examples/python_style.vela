@@ -1,0 +1,13 @@
+struct Point:
+  x: int
+  y: int
+
+def manhattan(p: Point) -> int:
+  return abs(p.x) + abs(p.y)
+
+def main():
+  let p = Point { x: -3, y: 4 }
+  print(manhattan(p))
+  # fields are mutable
+  p.x = 10
+  print(p)
