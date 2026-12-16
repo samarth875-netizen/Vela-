@@ -27,20 +27,24 @@ export interface VmRunResult {
     readonly collections: number;
     readonly collected: number;
   };
+  /** Opcode execution counts, when `profile` was enabled. */
+  readonly profile?: ReadonlyMap<string, number>;
 }
 
 export interface VmOptions {
   /** Instruction budget; guards against runaway programs in tests. */
   readonly maxSteps?: number;
+  /** Count executed opcodes and return them in the run result. */
+  readonly profile?: boolean;
 }
 
 export function runBytecode(main: FunctionPrototype, options: VmOptions = {}): VmRunResult {
-  return new VM(options.maxSteps ?? null).run(main);
+  return new VM(options.maxSteps ?? null, options.profile ?? false).run(main);
 }
 
 /** Executes only the registered `test` blocks, after the main chunk. */
 export function runBytecodeTests(main: FunctionPrototype, options: VmOptions = {}): TestRun {
-  return new VM(options.maxSteps ?? null).runTests(main);
+  return new VM(options.maxSteps ?? null, options.profile ?? false).runTests(main);
 }
 
 const OPCODE_TO_BINARY: Record<
@@ -93,9 +97,11 @@ class VM {
 
   private readonly maxSteps: number | null;
   private steps = 0;
+  private readonly profileCounts: Map<string, number> | null;
 
-  constructor(maxSteps: number | null = null) {
+  constructor(maxSteps: number | null = null, profile = false) {
     this.maxSteps = maxSteps;
+    this.profileCounts = profile ? new Map<string, number>() : null;
     for (const name of BUILTIN_NAMES) {
       this.globals.set(name, { kind: "builtin", name });
     }
@@ -114,7 +120,11 @@ class VM {
       }
       throw error;
     }
-    return { output: this.output, gc: { collections: this.collections, collected: this.collected } };
+    return {
+      output: this.output,
+      gc: { collections: this.collections, collected: this.collected },
+      profile: this.profileCounts ?? undefined,
+    };
   }
 
   runTests(main: FunctionPrototype): TestRun {
@@ -159,13 +169,17 @@ class VM {
     const spans = prototype.chunk.spans;
     let ip = 0;
 
-    while (ip < code.length) {
-      if (this.allocationsSinceGc >= GC_THRESHOLD) this.collect();
-      this.steps += 1;
-      if (this.maxSteps !== null && this.steps > this.maxSteps) {
-        throw new VelaRuntimeError("step limit exceeded", spans[ip] ?? { start: 0, end: 0 });
-      }
-      const instruction = code[ip]!;
+    try {
+      while (ip < code.length) {
+        if (this.allocationsSinceGc >= GC_THRESHOLD) this.collect();
+        this.steps += 1;
+        if (this.maxSteps !== null && this.steps > this.maxSteps) {
+          throw new VelaRuntimeError("step limit exceeded", spans[ip] ?? { start: 0, end: 0 });
+        }
+        const instruction = code[ip]!;
+        if (this.profileCounts !== null) {
+          this.profileCounts.set(instruction.op, (this.profileCounts.get(instruction.op) ?? 0) + 1);
+        }
       const span: Span = spans[ip] ?? { start: 0, end: 0 };
       ip += 1;
 
@@ -502,8 +516,12 @@ class VM {
         }
       }
     }
-    this.frames.pop();
-    return UNIT;
+      this.frames.pop();
+      return UNIT;
+    } catch (error) {
+      if (error instanceof VelaRuntimeError) error.trace.push(prototype.name);
+      throw error;
+    }
   }
 
   // -- calls ----------------------------------------------------------------

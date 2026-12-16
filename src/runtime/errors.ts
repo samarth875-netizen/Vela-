@@ -7,6 +7,8 @@ export const MAX_CALL_DEPTH = 500;
 /** Error raised by the runtime (interpreter or VM) during execution. */
 export class VelaRuntimeError extends Error {
   readonly span: Span;
+  /** Function names from innermost to outermost, filled while unwinding. */
+  readonly trace: string[] = [];
 
   constructor(message: string, span: Span) {
     super(message);

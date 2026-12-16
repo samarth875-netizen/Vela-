@@ -586,6 +586,23 @@ test("stack overflow is reported identically", () => {
   assert.match(executed.message, /stack overflow/);
 });
 
+test("runtime errors carry a stack trace", () => {
+  const { program } = parse(
+    "fn inner() -> int { return 1 / 0; } fn middle() -> int { return inner(); } fn main() { print(middle()); }",
+  );
+  const compiled = compile(program);
+  const error = errorFrom(() => runBytecode(compiled.main));
+  assert.ok(error.trace.includes("inner"), `trace: ${error.trace.join(", ")}`);
+  assert.ok(error.trace.includes("middle"), `trace: ${error.trace.join(", ")}`);
+});
+
+test("the VM can profile opcode counts", () => {
+  const { program } = parse("fn main() { print(1 + 2); }");
+  const result = runBytecode(compile(program).main, { profile: true });
+  assert.ok((result.profile?.get("CALL") ?? 0) > 0);
+  assert.ok((result.profile?.get("ADD") ?? 0) > 0);
+});
+
 test("extended stdlib agrees", () => {
   assert.deepEqual(
     agree(`

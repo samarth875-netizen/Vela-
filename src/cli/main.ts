@@ -37,6 +37,7 @@ function usage(): void {
 
 usage:
   vela run <file>          compile and execute with the VM
+  vela run --profile <file>  like run, but print opcode counts
   vela interpret <file>    execute with the reference interpreter
   vela check <file>        parse and type-check only
   vela test <file>         run the in-language test blocks
@@ -87,7 +88,8 @@ function reportMapped(loaded: LoadedProgram, diagnostics: readonly Diagnostic[])
 }
 
 function runFile(args: readonly string[], useInterpreter: boolean): void {
-  const input = loadInput(args);
+  const profile = args.includes("--profile");
+  const input = loadInput(args.filter((arg) => arg !== "--profile"));
   if (input === null) {
     process.exitCode = 1;
     return;
@@ -103,7 +105,13 @@ function runFile(args: readonly string[], useInterpreter: boolean): void {
       process.exitCode = 1;
       return;
     }
-    for (const line of runBytecode(compiled.main).output) console.log(line);
+    const result = runBytecode(compiled.main, { profile });
+    for (const line of result.output) console.log(line);
+    if (result.profile !== undefined) {
+      console.log("\nopcode        count");
+      const rows = [...result.profile].sort((a, b) => b[1] - a[1]).slice(0, 15);
+      for (const [op, count] of rows) console.log(`${op.padEnd(14)}${count}`);
+    }
   } catch (error) {
     if (!(error instanceof VelaRuntimeError)) throw error;
     const mapped = mapDiagnostic(input.loaded, {
@@ -113,6 +121,7 @@ function runFile(args: readonly string[], useInterpreter: boolean): void {
       span: error.span,
     });
     console.error(renderDiagnostic(mapped.source, mapped.diagnostic, mapped.path));
+    for (const frame of error.trace) console.error(`  in fn ${frame}`);
     process.exitCode = 1;
   }
 }
