@@ -396,6 +396,29 @@ def main():
   );
 });
 
+test("optionals with nil checks agree", () => {
+  assert.deepEqual(
+    agree(`
+      fn f(x: int?) -> int { if x != nil { return x + 1; } return 0; }
+      fn main() { print(f(5)); print(f(nil)); print(nil); }
+    `),
+    ["6", "0", "nil"],
+  );
+});
+
+test("optional structs agree", () => {
+  assert.deepEqual(
+    agree(`
+      struct P { a: int; }
+      fn get(p: P?) -> int {
+        if p == nil { return -1; } else { return p.a; }
+      }
+      fn main() { print(get(P { a: 7 })); print(get(nil)); }
+    `),
+    ["7", "-1"],
+  );
+});
+
 test("both backends report the same error for division by zero", () => {
   const { program } = parse("fn main() { print(1 / 0); }");
   const interpreted = errorFrom(() => runProgram(program));

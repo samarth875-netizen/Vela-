@@ -24,6 +24,7 @@ export type TokenKind =
   | "kw_match"
   | "kw_true"
   | "kw_false"
+  | "kw_nil"
   | "kw_for"
   | "kw_in"
   | "kw_break"
@@ -58,6 +59,7 @@ export type TokenKind =
   | "comma"
   | "colon"
   | "semicolon"
+  | "question"
   | "eof";
 
 export interface Token {
@@ -83,6 +85,7 @@ export const KEYWORDS: ReadonlyMap<string, TokenKind> = new Map<string, TokenKin
   ["match", "kw_match"],
   ["true", "kw_true"],
   ["false", "kw_false"],
+  ["nil", "kw_nil"],
   ["for", "kw_for"],
   ["in", "kw_in"],
   ["break", "kw_break"],
@@ -128,6 +131,7 @@ export function describeToken(kind: TokenKind): string {
     case "comma": return "','";
     case "colon": return "':'";
     case "semicolon": return "';'";
+    case "question": return "'?'";
     case "newline": return "newline";
     case "indent": return "indentation";
     case "dedent": return "end of block";

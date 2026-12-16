@@ -81,6 +81,7 @@ function optimizeExpr(expr: Expr): Expr {
     case "float_lit":
     case "string_lit":
     case "bool_lit":
+    case "nil_lit":
     case "ident_expr":
     case "error_expr":
       return expr;

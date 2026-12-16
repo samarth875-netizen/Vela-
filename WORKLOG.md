@@ -23,3 +23,4 @@ configured, and recorded manually here per session.
 | 2026-12-16 | Language core | 3 | `for` over arrays and ranges, `break`/`continue` in both backends, loop contexts in the compiler, `LEN` opcode, tests |
 | 2026-12-16 | Language core | 2 | Anonymous function expressions, callable value refactor, lambda inference and closure compilation, tests |
 | 2026-12-16 | Language core | 4 | Enums/tagged unions, `match` with destructuring and exhaustiveness checking, variant constructors in both backends, `=>` token |
+| 2026-12-16 | Language core | 3 | `T?` optionals, `nil`, null-safety errors on optional access, nil-check flow narrowing, directional assignability |

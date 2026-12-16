@@ -473,6 +473,9 @@ class Compiler {
       case "bool_lit":
         this.emitConstant(boolVal(expr.value), expr.span);
         return;
+      case "nil_lit":
+        this.emitConstant({ kind: "nil" }, expr.span);
+        return;
       case "ident_expr":
         this.compileName(expr.name, expr.span);
         return;

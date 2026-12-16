@@ -466,6 +466,9 @@ class Parser {
       case "kw_false":
         this.advance();
         return { kind: "bool_lit", value: token.kind === "kw_true", span: token.span };
+      case "kw_nil":
+        this.advance();
+        return { kind: "nil_lit", span: token.span };
       case "ident":
         if (this.looksLikeStructLiteral()) return this.parseStructLiteral();
         this.advance();
@@ -616,6 +619,14 @@ class Parser {
   // -- types ---------------------------------------------------------------
 
   private parseType(): TypeExpr {
+    let type = this.parseBaseType();
+    while (this.match("question")) {
+      type = { kind: "optional_type", inner: type, span: mergeSpans(type.span, this.previous().span) };
+    }
+    return type;
+  }
+
+  private parseBaseType(): TypeExpr {
     const token = this.peek();
     if (token.kind === "ident") {
       this.advance();

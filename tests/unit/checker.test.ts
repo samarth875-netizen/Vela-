@@ -235,3 +235,22 @@ test("match arms must have the same type", () => {
     ["T0001"],
   );
 });
+
+test("optional value used without narrowing", () => {
+  assert.deepEqual(checkSource("fn f(x: int?) -> int { return x; }"), ["T0001"]);
+});
+
+test("optional is narrowed by a nil check", () => {
+  assert.deepEqual(checkSource("fn f(x: int?) -> int { if x != nil { return x; } return 0; }"), []);
+});
+
+test("field access on an optional requires narrowing", () => {
+  assert.deepEqual(checkSource("struct P { a: int; } fn f(p: P?) -> int { return p.a; }"), ["T0018"]);
+});
+
+test("narrowed optional allows field access", () => {
+  assert.deepEqual(
+    checkSource("struct P { a: int; } fn f(p: P?) -> int { if p != nil { return p.a; } return 0; }"),
+    [],
+  );
+});

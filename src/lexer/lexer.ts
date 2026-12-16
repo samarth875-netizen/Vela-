@@ -318,6 +318,7 @@ class Lexer {
         }
         return;
       case ":": this.push("colon", start); return;
+      case "?": this.push("question", start); return;
       case ";": this.push("semicolon", start); return;
       default:
         this.diagnostics.push(error("E0001", `Unexpected character '${c}'`, { start, end: this.pos }));

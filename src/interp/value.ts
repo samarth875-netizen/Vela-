@@ -9,6 +9,7 @@ export type Value =
   | BoolValue
   | StringValue
   | UnitValue
+  | NilValue
   | ArrayValue
   | StructValue
   | FunctionValue
@@ -39,6 +40,10 @@ export interface StringValue {
 
 export interface UnitValue {
   readonly kind: "unit";
+}
+
+export interface NilValue {
+  readonly kind: "nil";
 }
 
 export interface ArrayValue {
@@ -132,6 +137,7 @@ export function typeNameOf(value: Value): string {
     case "bool": return "bool";
     case "string": return "string";
     case "unit": return "unit";
+    case "nil": return "nil";
     case "array": return "array";
     case "struct": return `struct ${value.typeName}`;
     case "fn":
@@ -154,6 +160,8 @@ export function showValue(value: Value): string {
       return value.value;
     case "unit":
       return "unit";
+    case "nil":
+      return "nil";
     case "array":
       return `[${value.elements.map(showValue).join(", ")}]`;
     case "struct": {
@@ -184,6 +192,8 @@ export function valuesEqual(a: Value, b: Value): boolean {
     case "string":
       return a.value === (b as IntValue | FloatValue | BoolValue | StringValue).value;
     case "unit":
+      return true;
+    case "nil":
       return true;
     case "array": {
       const other = b as ArrayValue;

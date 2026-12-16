@@ -4,6 +4,7 @@ export type Type =
   | ArrayType
   | StructType
   | EnumType
+  | OptionalType
   | FnType
   | BuiltinType
   | GenericType
@@ -29,6 +30,12 @@ export interface StructType {
 export interface EnumType {
   readonly kind: "enum";
   readonly name: string;
+}
+
+/** `T?`: a value that may be `nil`. */
+export interface OptionalType {
+  readonly kind: "optional";
+  readonly inner: Type;
 }
 
 export interface FnType {
@@ -85,6 +92,9 @@ export class Unifier {
       if (bound === undefined) return current;
       current = bound;
     }
+    if (current.kind === "optional") {
+      return { kind: "optional", inner: this.resolve(current.inner) };
+    }
     if (current.kind === "array") {
       return { kind: "array", element: this.resolve(current.element) };
     }
@@ -112,6 +122,8 @@ export class Unifier {
     if (left.kind === "generic" || right.kind === "generic") {
       return left.kind === "generic" && right.kind === "generic" && left.id === right.id;
     }
+    if (left.kind === "optional" && right.kind === "optional") return this.unify(left.inner, right.inner);
+    if (left.kind === "optional" || right.kind === "optional") return false;
     if (left.kind !== right.kind) return false;
     switch (left.kind) {
       case "int":
@@ -141,6 +153,7 @@ export class Unifier {
     const resolved = this.resolve(type);
     if (resolved.kind === "var") return resolved.id === id;
     if (resolved.kind === "array") return this.occurs(id, resolved.element);
+    if (resolved.kind === "optional") return this.occurs(id, resolved.inner);
     if (resolved.kind === "fn") {
       return resolved.params.some((param) => this.occurs(id, param)) || this.occurs(id, resolved.result);
     }
@@ -162,6 +175,8 @@ export function showType(type: Type): string {
       return type.name;
     case "enum":
       return type.name;
+    case "optional":
+      return `${showType(type.inner)}?`;
     case "fn":
       return `fn(${type.params.map(showType).join(", ")}) -> ${showType(type.result)}`;
     case "builtin":

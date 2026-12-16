@@ -236,6 +236,8 @@ class Interpreter {
         return stringVal(expr.value);
       case "bool_lit":
         return boolVal(expr.value);
+      case "nil_lit":
+        return { kind: "nil" };
       case "ident_expr": {
         const value = env.lookup(expr.name);
         if (value === undefined) throw new VelaRuntimeError(`undefined variable '${expr.name}'`, expr.span);

@@ -135,7 +135,12 @@ export interface ExprStmt extends Node {
 
 // -- types ----------------------------------------------------------------
 
-export type TypeExpr = NamedType | ArrayType | FnType;
+export type TypeExpr = NamedType | ArrayType | FnType | OptionalTypeExpr;
+
+export interface OptionalTypeExpr extends Node {
+  readonly kind: "optional_type";
+  readonly inner: TypeExpr;
+}
 
 export interface NamedType extends Node {
   readonly kind: "named_type";
@@ -160,6 +165,7 @@ export type Expr =
   | FloatLit
   | StringLit
   | BoolLit
+  | NilLit
   | IdentExpr
   | UnaryExpr
   | BinaryExpr
@@ -230,6 +236,10 @@ export interface StringLit extends Node {
 export interface BoolLit extends Node {
   readonly kind: "bool_lit";
   readonly value: boolean;
+}
+
+export interface NilLit extends Node {
+  readonly kind: "nil_lit";
 }
 
 export interface IdentExpr extends Node {

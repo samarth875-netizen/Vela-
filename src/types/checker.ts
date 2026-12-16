@@ -284,7 +284,7 @@ class Checker {
     let bindingType = valueType;
     if (decl.typeAnnotation !== null) {
       const declared = this.resolveTypeExpr(decl.typeAnnotation);
-      if (!this.unifier.unify(declared, valueType)) {
+      if (!this.isAssignable(declared, valueType)) {
         this.mismatch(declared, valueType, decl.initializer.span);
       }
       bindingType = declared;
@@ -315,10 +315,11 @@ class Checker {
       case "if_stmt": {
         const condition = this.inferExpr(stmt.condition, env);
         this.expectBool(condition, stmt.condition.span);
-        this.checkBlock(stmt.thenBranch, env);
+        this.checkBlock(stmt.thenBranch, this.narrowedEnv(stmt.condition, env, "then"));
         if (stmt.elseBranch !== null) {
-          if (stmt.elseBranch.kind === "if_stmt") this.checkStmt(stmt.elseBranch, env);
-          else this.checkBlock(stmt.elseBranch, env);
+          const elseEnv = this.narrowedEnv(stmt.condition, env, "else");
+          if (stmt.elseBranch.kind === "if_stmt") this.checkStmt(stmt.elseBranch, elseEnv);
+          else this.checkBlock(stmt.elseBranch, elseEnv);
         }
         return;
       }
@@ -366,7 +367,7 @@ class Checker {
           return;
         }
         const valueType = stmt.value === null ? UNIT_TYPE : this.inferExpr(stmt.value, env);
-        if (!this.unifier.unify(this.currentReturn, valueType)) {
+        if (!this.isAssignable(this.currentReturn, valueType)) {
           this.mismatch(this.currentReturn, valueType, stmt.value?.span ?? stmt.span);
         }
         return;
@@ -389,6 +390,8 @@ class Checker {
         return STRING;
       case "bool_lit":
         return BOOL;
+      case "nil_lit":
+        return { kind: "optional", inner: this.unifier.fresh() };
       case "ident_expr": {
         const binding = env.lookup(expr.name);
         if (binding === undefined) {
@@ -423,6 +426,10 @@ class Checker {
         const indexType = this.inferExpr(expr.index, env);
         if (!this.unifier.unify(indexType, INT)) this.mismatch(INT, indexType, expr.index.span);
         if (object.kind === "array") return object.element;
+        if (object.kind === "optional") {
+          this.error("T0018", `cannot index ${showType(object)}: value may be nil`, expr.object.span);
+          return ERROR;
+        }
         if (object.kind === "var") {
           const element = this.unifier.fresh();
           this.unifier.unify(object, { kind: "array", element });
@@ -440,6 +447,10 @@ class Checker {
             return ERROR;
           }
           return fieldType;
+        }
+        if (object.kind === "optional") {
+          this.error("T0018", `cannot access field on ${showType(object)}: value may be nil`, expr.object.span);
+          return ERROR;
         }
         this.error("T0007", `cannot access field on ${showType(object)}`, expr.object.span);
         return ERROR;
@@ -467,7 +478,7 @@ class Checker {
             continue;
           }
           const valueType = this.inferExpr(init.value, env);
-          if (!this.unifier.unify(fieldType, valueType)) this.mismatch(fieldType, valueType, init.value.span);
+          if (!this.isAssignable(fieldType, valueType)) this.mismatch(fieldType, valueType, init.value.span);
         }
         for (const name of declared.keys()) {
           if (!expr.fields.some((init) => init.name.name === name)) {
@@ -598,7 +609,7 @@ class Checker {
       for (let i = 0; i < count; i++) {
         const argType = this.inferExpr(expr.args[i]!, env);
         const paramType = callee.params[i]!;
-        if (!this.unifier.unify(paramType, argType)) this.mismatch(paramType, argType, expr.args[i]!.span);
+        if (!this.isAssignable(paramType, argType)) this.mismatch(paramType, argType, expr.args[i]!.span);
       }
       for (let i = count; i < expr.args.length; i++) this.inferExpr(expr.args[i]!, env);
       return callee.result;
@@ -667,7 +678,7 @@ class Checker {
       if (!binding.mutable) {
         this.error("T0006", `cannot assign to immutable binding '${target.name}'`, target.span);
       }
-      if (!this.unifier.unify(binding.type, valueType)) this.mismatch(binding.type, valueType, expr.value.span);
+      if (!this.isAssignable(binding.type, valueType)) this.mismatch(binding.type, valueType, expr.value.span);
       return valueType;
     }
     if (target.kind === "index") {
@@ -675,7 +686,7 @@ class Checker {
       const indexType = this.inferExpr(target.index, env);
       if (!this.unifier.unify(indexType, INT)) this.mismatch(INT, indexType, target.index.span);
       if (object.kind === "array") {
-        if (!this.unifier.unify(object.element, valueType)) this.mismatch(object.element, valueType, expr.value.span);
+        if (!this.isAssignable(object.element, valueType)) this.mismatch(object.element, valueType, expr.value.span);
         return valueType;
       }
       this.error("T0010", `cannot index ${showType(object)}`, target.object.span);
@@ -689,7 +700,7 @@ class Checker {
           this.error("T0007", `struct '${object.name}' has no field '${target.field.name}'`, target.field.span);
           return valueType;
         }
-        if (!this.unifier.unify(fieldType, valueType)) this.mismatch(fieldType, valueType, expr.value.span);
+        if (!this.isAssignable(fieldType, valueType)) this.mismatch(fieldType, valueType, expr.value.span);
         return valueType;
       }
       this.error("T0007", `cannot access field on ${showType(object)}`, target.object.span);
@@ -802,6 +813,32 @@ class Checker {
     return this.enums.get(resolved.name)?.get(name);
   }
 
+  /**
+   * Refines `x` from `T?` to `T` in the branch where `x != nil` holds
+   * (or where `x == nil` is false).
+   */
+  private narrowedEnv(condition: Expr, env: TypeEnv, branch: "then" | "else"): TypeEnv {
+    if (condition.kind !== "binary") return env;
+    const { op, left, right } = condition;
+    if (op !== "eq" && op !== "neq") return env;
+    const nonNilBranch = op === "neq" ? "then" : "else";
+    if (branch !== nonNilBranch) return env;
+
+    let ident: Extract<Expr, { kind: "ident_expr" }> | null = null;
+    if (left.kind === "ident_expr" && right.kind === "nil_lit") ident = left;
+    else if (right.kind === "ident_expr" && left.kind === "nil_lit") ident = right;
+    if (ident === null) return env;
+
+    const binding = env.lookup(ident.name);
+    if (binding === undefined) return env;
+    const resolved = this.unifier.resolve(binding.type);
+    if (resolved.kind !== "optional") return env;
+
+    const refined = new TypeEnv(env);
+    refined.define(ident.name, resolved.inner, true);
+    return refined;
+  }
+
   // -- helpers --------------------------------------------------------------
 
   private resolveTypeExpr(type: TypeExpr): Type {
@@ -832,7 +869,20 @@ class Checker {
           params: type.params.map((param) => this.resolveTypeExpr(param)),
           result: this.resolveTypeExpr(type.result),
         };
+      case "optional_type":
+        return { kind: "optional", inner: this.resolveTypeExpr(type.inner) };
     }
+  }
+
+  /**
+   * True when a value of `source` can be used where `target` is expected:
+   * unification, plus the one-way widening `T` -> `T?`.
+   */
+  private isAssignable(target: Type, source: Type): boolean {
+    if (this.unifier.unify(target, source)) return true;
+    const resolved = this.unifier.resolve(target);
+    if (resolved.kind === "optional") return this.isAssignable(resolved.inner, source);
+    return false;
   }
 
   private expectBool(type: Type, span: Span): void {
