@@ -273,3 +273,10 @@ impl Shape for Circle {
   if (impl.kind !== "impl_block") return assert.fail("expected impl");
   assert.equal(impl.traitName?.name, "Shape");
 });
+
+test("tuple literals and types", () => {
+  const { diagnostics } = parse(
+    'fn f(t: (int, string)) -> int { return t[0]; } fn main() { let pair = (1, "a"); print(pair[1]); }',
+  );
+  assert.equal(diagnostics.length, 0);
+});

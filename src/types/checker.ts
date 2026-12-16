@@ -597,6 +597,22 @@ class Checker {
         const object = this.unifier.resolve(this.inferExpr(expr.object, env));
         const indexType = this.inferExpr(expr.index, env);
         if (!this.unifier.unify(indexType, INT)) this.mismatch(INT, indexType, expr.index.span);
+        if (object.kind === "tuple") {
+          if (expr.index.kind !== "int_lit") {
+            this.error("T0010", "tuple index must be an integer literal", expr.index.span);
+            return ERROR;
+          }
+          const element = object.elements[expr.index.value];
+          if (element === undefined) {
+            this.error(
+              "T0010",
+              `tuple index ${expr.index.value} out of bounds for tuple of length ${object.elements.length}`,
+              expr.index.span,
+            );
+            return ERROR;
+          }
+          return element;
+        }
         if (object.kind === "array") return object.element;
         if (object.kind === "optional") {
           this.error("T0018", `cannot index ${showType(object)}: value may be nil`, expr.object.span);
@@ -654,6 +670,8 @@ class Checker {
         }
         return { kind: "array", element: this.unifier.resolve(element) };
       }
+      case "tuple_expr":
+        return { kind: "tuple", elements: expr.elements.map((element) => this.inferExpr(element, env)) };
       case "struct_lit": {
         const info = this.structs.get(expr.typeName.name);
         if (info === undefined) {
@@ -883,6 +901,19 @@ class Checker {
       const object = this.unifier.resolve(this.inferExpr(target.object, env));
       const indexType = this.inferExpr(target.index, env);
       if (!this.unifier.unify(indexType, INT)) this.mismatch(INT, indexType, target.index.span);
+      if (object.kind === "tuple") {
+        if (target.index.kind !== "int_lit") {
+          this.error("T0010", "tuple index must be an integer literal", target.index.span);
+          return valueType;
+        }
+        const element = object.elements[target.index.value];
+        if (element === undefined) {
+          this.error("T0010", `tuple index ${target.index.value} out of bounds`, target.index.span);
+          return valueType;
+        }
+        if (!this.isAssignable(element, valueType)) this.mismatch(element, valueType, expr.value.span);
+        return valueType;
+      }
       if (object.kind === "array") {
         if (!this.isAssignable(object.element, valueType)) this.mismatch(object.element, valueType, expr.value.span);
         return valueType;
@@ -1092,6 +1123,8 @@ class Checker {
         };
       case "optional_type":
         return { kind: "optional", inner: this.resolveTypeExpr(type.inner) };
+      case "tuple_type":
+        return { kind: "tuple", elements: type.elements.map((element) => this.resolveTypeExpr(element)) };
     }
   }
 

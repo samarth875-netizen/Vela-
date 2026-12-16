@@ -575,12 +575,22 @@ class Parser {
         return { kind: "ident_expr", name: token.lexeme, span: token.span };
       case "lparen": {
         const open = this.advance();
-        const expression = this.parseExpression();
+        const first = this.parseExpression();
+        if (this.match("comma")) {
+          const elements: Expr[] = [first];
+          do {
+            elements.push(this.parseExpression());
+          } while (this.match("comma"));
+          const close = this.expect("rparen", "Expected ')' after tuple elements");
+          return { kind: "tuple_expr", elements, span: mergeSpans(open.span, close.span) };
+        }
         const close = this.expect("rparen", "Expected ')' after expression");
-        return { kind: "paren", expression, span: mergeSpans(open.span, close.span) };
+        return { kind: "paren", expression: first, span: mergeSpans(open.span, close.span) };
       }
       case "lbracket":
         return this.parseArrayLiteral();
+      case "interp_string":
+        return this.parseInterpolatedString(token);
       case "kw_match":
         return this.parseMatchExpr();
       case "kw_fn": {
@@ -642,6 +652,109 @@ class Parser {
     }
     const close = this.expect("rbrace", "Expected '}' after struct literal");
     return { kind: "struct_lit", typeName, fields, span: mergeSpans(typeName.span, close.span) };
+  }
+
+  // -- interpolated strings ---------------------------------------------------
+
+  /** Desugars `"a ${x} b"` into `"a" + str(x) + " b"`. */
+  private parseInterpolatedString(token: Token): Expr {
+    this.advance(); // consume the string token
+    const raw = String(token.value ?? "");
+    const base = token.span.start + 1;
+    const pieces: Expr[] = [];
+    let literal = "";
+
+    const flushLiteral = (): void => {
+      if (literal.length === 0) return;
+      pieces.push({ kind: "string_lit", value: literal, span: token.span });
+      literal = "";
+    };
+
+    let i = 0;
+    while (i < raw.length) {
+      const c = raw[i]!;
+      if (c === "\\") {
+        literal += this.decodeEscape(raw[i + 1] ?? "");
+        i += 2;
+        continue;
+      }
+      if (c === "$" && raw[i + 1] === "{") {
+        flushLiteral();
+        let depth = 1;
+        let j = i + 2;
+        while (j < raw.length && depth > 0) {
+          const d = raw[j]!;
+          if (d === "\\") {
+            j += 2;
+            continue;
+          }
+          if (d === '"') {
+            j += 1;
+            while (j < raw.length && raw[j] !== '"') {
+              if (raw[j] === "\\") j += 1;
+              j += 1;
+            }
+            j += 1;
+            continue;
+          }
+          if (d === "{") depth += 1;
+          else if (d === "}") depth -= 1;
+          j += 1;
+        }
+        const expression = this.parseEmbeddedExpression(raw.slice(i + 2, j - 1), base + i + 2);
+        pieces.push({
+          kind: "call",
+          callee: { kind: "ident_expr", name: "str", span: token.span },
+          args: [expression],
+          span: expression.span,
+        });
+        i = j;
+        continue;
+      }
+      literal += c;
+      i += 1;
+    }
+    flushLiteral();
+
+    if (pieces.length === 0) return { kind: "string_lit", value: "", span: token.span };
+    let result = pieces[0]!;
+    for (let k = 1; k < pieces.length; k++) {
+      result = { kind: "binary", op: "add", left: result, right: pieces[k]!, span: token.span };
+    }
+    return result;
+  }
+
+  /** Lexes and parses the expression inside `${...}`, keeping original spans. */
+  private parseEmbeddedExpression(source: string, base: number): Expr {
+    const { tokens, diagnostics } = lex(source);
+    for (const diagnostic of diagnostics) {
+      this.diagnostics.push({
+        ...diagnostic,
+        span: { start: diagnostic.span.start + base, end: diagnostic.span.end + base },
+      });
+    }
+    const shifted: Token[] = tokens
+      .filter((token) => token.kind !== "eof")
+      .map((token) => ({ ...token, span: { start: token.span.start + base, end: token.span.end + base } }));
+    shifted.push({ kind: "eof", lexeme: "", span: { start: base + source.length, end: base + source.length } });
+    const sub = new Parser(shifted, this.diagnostics);
+    const expression = sub.parseExpression();
+    sub.skipNewlines();
+    if (!sub.check("eof")) sub.error(sub.peek(), "Unexpected tokens in interpolation");
+    return expression;
+  }
+
+  private decodeEscape(c: string): string {
+    switch (c) {
+      case "n": return "\n";
+      case "t": return "\t";
+      case "r": return "\r";
+      case "0": return "\0";
+      case "\\": return "\\";
+      case '"': return '"';
+      case "$": return "$";
+      default: return c;
+    }
   }
 
   // -- match expressions ------------------------------------------------------
@@ -760,6 +873,20 @@ class Parser {
       this.expect("arrow", "Expected '->' in function type");
       const result = this.parseType();
       return { kind: "fn_type", params, result, span: mergeSpans(start.span, result.span) };
+    }
+    if (this.match("lparen")) {
+      const open = this.previous();
+      const first = this.parseType();
+      if (this.match("comma")) {
+        const elements: TypeExpr[] = [first];
+        do {
+          elements.push(this.parseType());
+        } while (this.match("comma"));
+        const close = this.expect("rparen", "Expected ')' after tuple type");
+        return { kind: "tuple_type", elements, span: mergeSpans(open.span, close.span) };
+      }
+      this.expect("rparen", "Expected ')' after type");
+      return first;
     }
     this.error(token, "Expected a type");
     return { kind: "named_type", name: "<error>", typeArgs: [], span: token.span };

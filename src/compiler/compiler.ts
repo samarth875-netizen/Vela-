@@ -527,6 +527,10 @@ class Compiler {
         for (const element of expr.elements) this.compileExpr(element);
         this.emit({ op: "BUILD_ARRAY", count: expr.elements.length }, expr.span);
         return;
+      case "tuple_expr":
+        for (const element of expr.elements) this.compileExpr(element);
+        this.emit({ op: "BUILD_ARRAY", count: expr.elements.length }, expr.span);
+        return;
       case "struct_lit":
         for (const field of expr.fields) this.compileExpr(field.value);
         this.emit(

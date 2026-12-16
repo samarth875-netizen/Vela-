@@ -28,3 +28,4 @@ configured, and recorded manually here per session.
 | 2026-12-16 | Language core | 3 | Generic structs: type parameters, instantiation at literals, substituted field types, `Box<int>` annotations, tests |
 | 2026-12-16 | Language core | 4 | Methods: `impl` blocks, mangled method globals, method registry in checker and both runtimes, bound-method dispatch, tests |
 | 2026-12-16 | Language core | 4 | Traits: declarations with signatures, `impl Trait for Type` validation, trait types, implementation registry, dynamic dispatch, assignability, tests |
+| 2026-12-16 | Language core | 3 | String interpolation (`"${expr}"` desugared to `str` concatenation) and tuple types with literal-only indexing, tests |

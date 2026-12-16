@@ -156,7 +156,12 @@ export interface ExprStmt extends Node {
 
 // -- types ----------------------------------------------------------------
 
-export type TypeExpr = NamedType | ArrayType | FnType | OptionalTypeExpr;
+export type TypeExpr = NamedType | ArrayType | FnType | OptionalTypeExpr | TupleTypeExpr;
+
+export interface TupleTypeExpr extends Node {
+  readonly kind: "tuple_type";
+  readonly elements: readonly TypeExpr[];
+}
 
 export interface OptionalTypeExpr extends Node {
   readonly kind: "optional_type";
@@ -196,6 +201,7 @@ export type Expr =
   | FieldExpr
   | ParenExpr
   | ArrayLit
+  | TupleExpr
   | StructLit
   | AssignExpr
   | FnExpr
@@ -324,6 +330,12 @@ export interface ParenExpr extends Node {
 
 export interface ArrayLit extends Node {
   readonly kind: "array_lit";
+  readonly elements: readonly Expr[];
+}
+
+/** Heterogeneous tuple literal: `(1, "a")`. */
+export interface TupleExpr extends Node {
+  readonly kind: "tuple_expr";
   readonly elements: readonly Expr[];
 }
 

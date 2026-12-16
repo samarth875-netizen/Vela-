@@ -198,41 +198,71 @@ class Lexer {
   private string(): void {
     const start = this.pos;
     this.pos += 1; // opening quote
-    let value = "";
+    let interpDepth = 0;
+    let hasInterpolation = false;
 
     while (!this.atEnd()) {
       const c = this.peek();
+      if (c === "\n") break;
+      if (c === "\\") {
+        this.pos += 2;
+        continue;
+      }
+      if (interpDepth > 0) {
+        if (c === '"') {
+          this.skipNestedString();
+        } else if (c === "$" && this.peek(1) === "{") {
+          interpDepth += 1;
+          this.pos += 2;
+        } else if (c === "{") {
+          interpDepth += 1;
+          this.pos += 1;
+        } else if (c === "}") {
+          interpDepth -= 1;
+          this.pos += 1;
+        } else {
+          this.pos += 1;
+        }
+        continue;
+      }
       if (c === '"') {
         this.pos += 1;
-        this.push("string_lit", start, value);
+        this.finishString(start, this.pos - 1, hasInterpolation);
         return;
       }
-      if (c === "\n") break;
-      this.pos += 1;
-      if (c === "\\") {
-        if (this.atEnd()) break;
-        const escaped = this.peek();
-        this.pos += 1;
-        switch (escaped) {
-          case "n": value += "\n"; break;
-          case "t": value += "\t"; break;
-          case "r": value += "\r"; break;
-          case "0": value += "\0"; break;
-          case "\\": value += "\\"; break;
-          case '"': value += '"'; break;
-          default:
-            this.diagnostics.push(
-              error("E0004", `Unknown escape sequence \\${escaped}`, { start: this.pos - 2, end: this.pos }),
-            );
-            value += escaped;
-        }
-      } else {
-        value += c;
+      if (c === "$" && this.peek(1) === "{") {
+        hasInterpolation = true;
+        interpDepth = 1;
+        this.pos += 2;
+        continue;
       }
+      this.pos += 1;
     }
 
     this.diagnostics.push(error("E0003", "Unterminated string literal", { start, end: this.pos }));
-    this.push("string_lit", start, value);
+    this.finishString(start, this.pos, hasInterpolation);
+  }
+
+  /** Skips a string nested inside an interpolation, e.g. `${f("a")}`. */
+  private skipNestedString(): void {
+    this.pos += 1; // opening quote
+    while (!this.atEnd() && this.peek() !== '"' && this.peek() !== "\n") {
+      if (this.peek() === "\\") this.pos += 1;
+      this.pos += 1;
+    }
+    if (this.peek() === '"') this.pos += 1;
+  }
+
+  private finishString(start: number, contentEnd: number, hasInterpolation: boolean): void {
+    const raw = this.source.slice(start + 1, contentEnd);
+    const span: Span = { start, end: this.pos };
+    const lexeme = this.source.slice(start, this.pos);
+    if (hasInterpolation) {
+      this.tokens.push({ kind: "interp_string", lexeme, span, value: raw });
+      this.lastTokenKind = "interp_string";
+      return;
+    }
+    this.push("string_lit", start, decodeEscapes(raw, start + 1, this.diagnostics));
   }
 
   private operator(): void {
@@ -365,4 +395,35 @@ function isIdentStart(c: string): boolean {
 
 function isIdentContinue(c: string): boolean {
   return isIdentStart(c) || isDigit(c);
+}
+
+/** Decodes string escapes, reporting unknown ones as diagnostics. */
+function decodeEscapes(raw: string, base: number, diagnostics: Diagnostic[]): string {
+  let value = "";
+  let i = 0;
+  while (i < raw.length) {
+    const c = raw[i]!;
+    i += 1;
+    if (c !== "\\") {
+      value += c;
+      continue;
+    }
+    const escaped = raw[i] ?? "";
+    i += 1;
+    switch (escaped) {
+      case "n": value += "\n"; break;
+      case "t": value += "\t"; break;
+      case "r": value += "\r"; break;
+      case "0": value += "\0"; break;
+      case "\\": value += "\\"; break;
+      case '"': value += '"'; break;
+      case "$": value += "$"; break;
+      default:
+        diagnostics.push(
+          error("E0004", `Unknown escape sequence \\${escaped}`, { start: base + i - 2, end: base + i }),
+        );
+        value += escaped;
+    }
+  }
+  return value;
 }

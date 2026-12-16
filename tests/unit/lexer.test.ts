@@ -176,3 +176,16 @@ test("def, elif and # comments", () => {
     "eof",
   ]);
 });
+
+test("interpolated strings are a single token", () => {
+  const { tokens, diagnostics } = lex('"x = ${1 + 2}!"');
+  assert.equal(diagnostics.length, 0);
+  assert.ok(tokens.some((t) => t.kind === "interp_string"));
+});
+
+test("nested quotes inside an interpolation do not end the string", () => {
+  const { tokens, diagnostics } = lex('"${f("a")}"');
+  assert.equal(diagnostics.length, 0);
+  const strings = tokens.filter((t) => t.kind === "interp_string");
+  assert.equal(strings.length, 1);
+});

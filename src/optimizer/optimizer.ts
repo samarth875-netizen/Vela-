@@ -108,6 +108,8 @@ function optimizeExpr(expr: Expr): Expr {
       return { ...expr, object: optimizeExpr(expr.object) };
     case "array_lit":
       return { ...expr, elements: expr.elements.map(optimizeExpr) };
+    case "tuple_expr":
+      return { ...expr, elements: expr.elements.map(optimizeExpr) };
     case "struct_lit":
       return { ...expr, fields: expr.fields.map((field) => ({ ...field, value: optimizeExpr(field.value) })) };
     case "assign":

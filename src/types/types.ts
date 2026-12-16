@@ -6,6 +6,7 @@ export type Type =
   | EnumType
   | TraitType
   | OptionalType
+  | TupleType
   | FnType
   | BuiltinType
   | GenericType
@@ -43,6 +44,12 @@ export interface TraitType {
 export interface OptionalType {
   readonly kind: "optional";
   readonly inner: Type;
+}
+
+/** Heterogeneous tuple type: `(int, string)`. */
+export interface TupleType {
+  readonly kind: "tuple";
+  readonly elements: readonly Type[];
 }
 
 export interface FnType {
@@ -105,6 +112,9 @@ export class Unifier {
     if (current.kind === "array") {
       return { kind: "array", element: this.resolve(current.element) };
     }
+    if (current.kind === "tuple") {
+      return { kind: "tuple", elements: current.elements.map((element) => this.resolve(element)) };
+    }
     if (current.kind === "fn") {
       return {
         kind: "fn",
@@ -141,6 +151,11 @@ export class Unifier {
         return true;
       case "array":
         return this.unify(left.element, (right as ArrayType).element);
+      case "tuple": {
+        const other = right as TupleType;
+        if (left.elements.length !== other.elements.length) return false;
+        return left.elements.every((element, i) => this.unify(element, other.elements[i]!));
+      }
       case "struct": {
         const other = right as StructType;
         if (left.name !== other.name || left.args.length !== other.args.length) return false;
@@ -165,6 +180,7 @@ export class Unifier {
     const resolved = this.resolve(type);
     if (resolved.kind === "var") return resolved.id === id;
     if (resolved.kind === "array") return this.occurs(id, resolved.element);
+    if (resolved.kind === "tuple") return resolved.elements.some((element) => this.occurs(id, element));
     if (resolved.kind === "optional") return this.occurs(id, resolved.inner);
     if (resolved.kind === "fn") {
       return resolved.params.some((param) => this.occurs(id, param)) || this.occurs(id, resolved.result);
@@ -183,6 +199,8 @@ export function showType(type: Type): string {
       return type.kind;
     case "array":
       return `[${showType(type.element)}]`;
+    case "tuple":
+      return `(${type.elements.map(showType).join(", ")})`;
     case "struct":
       return type.args.length === 0 ? type.name : `${type.name}<${type.args.map(showType).join(", ")}>`;
     case "enum":

@@ -312,6 +312,8 @@ class Interpreter {
       }
       case "array_lit":
         return arrayVal(expr.elements.map((element) => this.eval(element, env)));
+      case "tuple_expr":
+        return arrayVal(expr.elements.map((element) => this.eval(element, env)));
       case "struct_lit":
         return this.evalStructLit(expr, env);
       case "assign":

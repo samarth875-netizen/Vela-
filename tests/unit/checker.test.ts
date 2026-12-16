@@ -356,3 +356,16 @@ test("types not implementing the trait are rejected", () => {
     ["T0001"],
   );
 });
+
+test("tuple element types are checked", () => {
+  assert.deepEqual(
+    checkSource('fn main() { let t = (1, "a"); let n: int = t[0]; let s: string = t[1]; print(n, s); }'),
+    [],
+  );
+  assert.deepEqual(checkSource('fn main() { let t = (1, "a"); let b: bool = t[0]; }'), ["T0001"]);
+});
+
+test("tuple indices must be literals and in bounds", () => {
+  assert.deepEqual(checkSource("fn main() { let t = (1, 2); let i = 0; print(t[i]); }"), ["T0010"]);
+  assert.deepEqual(checkSource("fn main() { let t = (1, 2); print(t[5]); }"), ["T0010"]);
+});

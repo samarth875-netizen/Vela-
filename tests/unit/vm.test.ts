@@ -478,6 +478,32 @@ test("traits with dynamic dispatch agree", () => {
   );
 });
 
+test("tuples agree", () => {
+  assert.deepEqual(
+    agree('fn main() { let t = (1, "a", true); print(t[0], t[1], t[2]); t[0] = 5; print(t[0]); }'),
+    ["1 a true", "5"],
+  );
+});
+
+test("string interpolation agrees", () => {
+  const source = [
+    "fn main() {",
+    '  let name = "vela";',
+    "  let n = 3;",
+    '  print("hello ${name}, n+1 = ${n + 1}");',
+    '  print("${1}${2}");',
+    '  print("len = ${len("abc")}");',
+    '  print("escaped \\${not} interpolated");',
+    "}",
+  ].join("\n");
+  assert.deepEqual(agree(source), [
+    "hello vela, n+1 = 4",
+    "12",
+    "len = 3",
+    "escaped ${not} interpolated",
+  ]);
+});
+
 test("both backends report the same error for division by zero", () => {
   const { program } = parse("fn main() { print(1 / 0); }");
   const interpreted = errorFrom(() => runProgram(program));

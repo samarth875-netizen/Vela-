@@ -5,6 +5,7 @@ export type TokenKind =
   | "int_lit"
   | "float_lit"
   | "string_lit"
+  | "interp_string"
   | "ident"
   // structure
   | "newline"
