@@ -38,3 +38,6 @@ configured, and recorded manually here per session.
 | 2026-12-16 | Ecosystem | 3 | Package manager: `vela.toml` parser, dependency-aware loader resolution, `vela pkg init/lock/list`, lockfile, tests |
 | 2026-12-16 | Debugger | 2 | Stack traces on runtime errors (frame unwinding), opcode profiler in the VM, `vela run --profile`, trace rendering in the CLI |
 | 2026-12-16 | Developer experience | 3 | LSP server: JSON-RPC framing, diagnostics publishing, hover, go-to-definition, completion, `vela lsp` command, tests |
+| 2026-12-16 | Runtime | 2 | Tail-call elimination in the VM (frame reuse on CALL+RETURN), active-prototype constant fix, tests |
+| 2026-12-16 | Developer experience | 3 | Formatter: comment-preserving token printer, canonical spacing/indentation, `vela fmt --write/--check`, tests |
+| 2026-12-16 | Developer experience | 2 | Docs generator: doc-comment association, Markdown for types/functions, `vela doc --out`, tests |

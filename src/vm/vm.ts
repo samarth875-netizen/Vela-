@@ -71,8 +71,8 @@ const GC_THRESHOLD = 256;
 type HeapObject = ArrayValue | StructValue | VmFunctionValue | UpvalueCell;
 
 interface Frame {
-  readonly locals: (UpvalueCell | undefined)[];
-  readonly upvalues: readonly UpvalueCell[];
+  locals: (UpvalueCell | undefined)[];
+  upvalues: readonly UpvalueCell[];
   readonly handlers: Handler[];
 }
 
@@ -153,20 +153,15 @@ class VM {
   private execute(
     prototype: FunctionPrototype,
     initialLocals: readonly Value[] = [],
-    upvalues: readonly UpvalueCell[] = [],
+    initialUpvalues: readonly UpvalueCell[] = [],
   ): Value {
-    const locals: (UpvalueCell | undefined)[] = new Array(prototype.localCount).fill(undefined);
-    initialLocals.forEach((value, i) => {
-      if (i < locals.length) {
-        const cell: UpvalueCell = { value };
-        this.track(cell);
-        locals[i] = cell;
-      }
-    });
+    let activePrototype = prototype;
+    let locals = this.createLocals(activePrototype, initialLocals);
+    let upvalues = initialUpvalues;
     const frame: Frame = { locals, upvalues, handlers: [] };
     this.frames.push(frame);
-    const code = prototype.chunk.code;
-    const spans = prototype.chunk.spans;
+    let code = activePrototype.chunk.code;
+    let spans = activePrototype.chunk.spans;
     let ip = 0;
 
     try {
@@ -185,7 +180,7 @@ class VM {
 
       switch (instruction.op) {
         case "CONST": {
-          const constant = prototype.chunk.constants[instruction.index];
+          const constant = activePrototype.chunk.constants[instruction.index];
           if (constant === undefined || constant.kind !== "value") {
             throw new VelaRuntimeError("internal error: bad constant", span);
           }
@@ -391,6 +386,25 @@ class VM {
         case "CALL": {
           const args = this.stack.splice(this.stack.length - instruction.argc, instruction.argc);
           const callee = this.pop(span);
+          // Tail call: reuse this frame instead of recursing in the host.
+          if (callee.kind === "vm_fn" && code[ip]?.op === "RETURN" && frame.handlers.length === 0) {
+            const target = callee.prototype;
+            if (args.length !== target.arity) {
+              throw new VelaRuntimeError(
+                `function '${callee.name}' expects ${target.arity} argument(s), got ${args.length}`,
+                span,
+              );
+            }
+            activePrototype = target;
+            code = target.chunk.code;
+            spans = target.chunk.spans;
+            ip = 0;
+            upvalues = callee.upvalues;
+            frame.upvalues = upvalues;
+            locals = this.createLocals(target, args);
+            frame.locals = locals;
+            break;
+          }
           try {
             this.stack.push(this.callValue(callee, args, span));
           } catch (error) {
@@ -485,7 +499,8 @@ class VM {
         }
         case "MATCH_FAIL":
           throw new VelaRuntimeError("no match arm matched", span);
-        case "CLOSURE": {          const constant = prototype.chunk.constants[instruction.protoIndex];
+        case "CLOSURE": {
+          const constant = activePrototype.chunk.constants[instruction.protoIndex];
           if (constant === undefined || constant.kind !== "proto") {
             throw new VelaRuntimeError("internal error: bad function constant", span);
           }
@@ -519,9 +534,25 @@ class VM {
       this.frames.pop();
       return UNIT;
     } catch (error) {
-      if (error instanceof VelaRuntimeError) error.trace.push(prototype.name);
+      if (error instanceof VelaRuntimeError) error.trace.push(activePrototype.name);
       throw error;
     }
+  }
+
+  /** Creates a frame's local cells, copying arguments into the first slots. */
+  private createLocals(
+    prototype: FunctionPrototype,
+    args: readonly Value[],
+  ): (UpvalueCell | undefined)[] {
+    const locals: (UpvalueCell | undefined)[] = new Array(prototype.localCount).fill(undefined);
+    args.forEach((value, i) => {
+      if (i < locals.length) {
+        const cell: UpvalueCell = { value };
+        this.track(cell);
+        locals[i] = cell;
+      }
+    });
+    return locals;
   }
 
   // -- calls ----------------------------------------------------------------

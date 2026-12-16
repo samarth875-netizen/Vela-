@@ -1,5 +1,6 @@
 import { createInterface } from "node:readline/promises";
 import { stdin, stdout } from "node:process";
+import { readFileSync, writeFileSync } from "node:fs";
 import { parse } from "../parser/parser.ts";
 import { check } from "../types/checker.ts";
 import { compile } from "../compiler/compiler.ts";
@@ -13,6 +14,8 @@ import { optimize } from "../optimizer/optimizer.ts";
 import { loadProgram, mapDiagnostic, type LoadedProgram } from "../loader/loader.ts";
 import { findManifest, initPackage, lockPackage, readManifest, MANIFEST_FILE } from "../pkg/manager.ts";
 import { startServer } from "../lsp/server.ts";
+import { format } from "../formatter/formatter.ts";
+import { generateDocs } from "../docs/generator.ts";
 import type { Program } from "../ast/ast.ts";
 
 const [command, ...args] = process.argv.slice(2);
@@ -27,6 +30,8 @@ switch (command) {
   case "fuzz": runFuzz(args); break;
   case "pkg": runPkg(args); break;
   case "lsp": startServer(); break;
+  case "fmt": fmtFile(args); break;
+  case "doc": docFile(args); break;
   case undefined: usage(); break;
   default:
     console.error(`unknown command '${command}'`);
@@ -48,6 +53,8 @@ usage:
   vela fuzz [count] [seed]  run the differential fuzzer
   vela pkg <init|lock|list> manage the package manifest and lockfile
   vela lsp                 start the language server on stdio
+  vela fmt <file>          format source (--write to edit in place, --check to test)
+  vela doc <file>          generate Markdown docs from doc comments (--out <file>)
 
 imports:
   import "utils.vela";     inline a file relative to the current one
@@ -195,6 +202,54 @@ function runFuzz(args: readonly string[]): void {
     console.error(`--- vm ---\n${failure.executed}`);
   }
   process.exitCode = 1;
+}
+
+function docFile(args: readonly string[]): void {
+  const outIndex = args.indexOf("--out");
+  const outPath = outIndex === -1 ? undefined : args[outIndex + 1];
+  const path = args.find(
+    (arg, index) => !arg.startsWith("--") && (outIndex === -1 || index !== outIndex + 1),
+  );
+  if (path === undefined) {
+    console.error("error: missing file path");
+    process.exitCode = 1;
+    return;
+  }
+  const markdown = generateDocs(readFileSync(path, "utf8"), { title: path });
+  if (outPath !== undefined) {
+    writeFileSync(outPath, markdown);
+    console.log(`wrote ${outPath}`);
+  } else {
+    process.stdout.write(markdown);
+  }
+}
+
+function fmtFile(args: readonly string[]): void {
+  const write = args.includes("--write");
+  const checkOnly = args.includes("--check");
+  const path = args.find((arg) => !arg.startsWith("--"));
+  if (path === undefined) {
+    console.error("error: missing file path");
+    process.exitCode = 1;
+    return;
+  }
+  const source = readFileSync(path, "utf8");
+  const result = format(source);
+  if (checkOnly) {
+    if (result.changed) {
+      console.error(`would reformat ${path}`);
+      process.exitCode = 1;
+    } else {
+      console.log(`ok: ${path}`);
+    }
+    return;
+  }
+  if (write) {
+    if (result.changed) writeFileSync(path, result.text);
+    console.log(`${result.changed ? "formatted" : "unchanged"}: ${path}`);
+    return;
+  }
+  process.stdout.write(result.text);
 }
 
 function runPkg(args: readonly string[]): void {

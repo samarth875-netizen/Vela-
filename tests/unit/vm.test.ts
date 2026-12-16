@@ -578,7 +578,7 @@ test("recursive structs agree", () => {
 });
 
 test("stack overflow is reported identically", () => {
-  const { program } = parse("fn loop() -> int { return loop(); } fn main() { print(loop()); }");
+  const { program } = parse("fn loop(n: int) -> int { return loop(n) + 1; } fn main() { print(loop(0)); }");
   const interpreted = errorFrom(() => runProgram(program));
   const compiled = compile(program);
   const executed = errorFrom(() => runBytecode(compiled.main));
@@ -588,7 +588,7 @@ test("stack overflow is reported identically", () => {
 
 test("runtime errors carry a stack trace", () => {
   const { program } = parse(
-    "fn inner() -> int { return 1 / 0; } fn middle() -> int { return inner(); } fn main() { print(middle()); }",
+    "fn inner() -> int { return 1 / 0; } fn middle() -> int { let r = inner(); return r; } fn main() { print(middle()); }",
   );
   const compiled = compile(program);
   const error = errorFrom(() => runBytecode(compiled.main));
@@ -601,6 +601,18 @@ test("the VM can profile opcode counts", () => {
   const result = runBytecode(compile(program).main, { profile: true });
   assert.ok((result.profile?.get("CALL") ?? 0) > 0);
   assert.ok((result.profile?.get("ADD") ?? 0) > 0);
+});
+
+test("tail calls do not grow the stack", () => {
+  const { program } = parse(`
+    fn countdown(n: int) -> int {
+      if n == 0 { return 0; }
+      return countdown(n - 1);
+    }
+    fn main() { print(countdown(10000)); }
+  `);
+  const compiled = compile(program);
+  assert.deepEqual([...runBytecode(compiled.main).output], ["0"]);
 });
 
 test("extended stdlib agrees", () => {

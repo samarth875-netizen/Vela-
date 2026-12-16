@@ -2,13 +2,25 @@ import type { Span } from "../span.ts";
 import { error, type Diagnostic } from "../diagnostics.ts";
 import { KEYWORDS, type Token, type TokenKind } from "./token.ts";
 
+export interface Comment {
+  readonly text: string;
+  readonly span: Span;
+  readonly block: boolean;
+}
+
 export interface LexResult {
   readonly tokens: readonly Token[];
   readonly diagnostics: readonly Diagnostic[];
+  readonly comments: readonly Comment[];
 }
 
-export function lex(source: string): LexResult {
-  return new Lexer(source).run();
+export interface LexOptions {
+  /** Emit NEWLINE tokens inside brackets too (used by the formatter). */
+  readonly preserveNewlines?: boolean;
+}
+
+export function lex(source: string, options: LexOptions = {}): LexResult {
+  return new Lexer(source, options).run();
 }
 
 /**
@@ -18,9 +30,11 @@ export function lex(source: string): LexResult {
  */
 class Lexer {
   private readonly source: string;
+  private readonly preserveNewlines: boolean;
   private pos = 0;
   private readonly tokens: Token[] = [];
   private readonly diagnostics: Diagnostic[] = [];
+  private readonly comments: Comment[] = [];
   private readonly indentStack: number[] = [0];
   private bracketDepth = 0;
   private atLineStart = true;
@@ -28,8 +42,9 @@ class Lexer {
   private indentExpected = false;
   private lastTokenKind: TokenKind | null = null;
 
-  constructor(source: string) {
+  constructor(source: string, options: LexOptions = {}) {
     this.source = source;
+    this.preserveNewlines = options.preserveNewlines ?? false;
   }
 
   run(): LexResult {
@@ -45,7 +60,7 @@ class Lexer {
       }
       if (c === "\n") {
         this.pos += 1;
-        if (this.bracketDepth === 0 && this.lineHasToken) {
+        if ((this.preserveNewlines || this.bracketDepth === 0) && this.lineHasToken) {
           this.indentExpected = this.lastTokenKind === "colon";
           this.pushAt("newline", this.pos - 1, this.pos);
           this.lineHasToken = false;
@@ -54,11 +69,15 @@ class Lexer {
         continue;
       }
       if (c === "#" || (c === "/" && this.peek(1) === "/")) {
+        const start = this.pos;
         while (!this.atEnd() && this.peek() !== "\n") this.pos += 1;
+        this.comments.push({ text: this.source.slice(start, this.pos), span: { start, end: this.pos }, block: false });
         continue;
       }
       if (c === "/" && this.peek(1) === "*") {
+        const start = this.pos;
         this.skipBlockComment();
+        this.comments.push({ text: this.source.slice(start, this.pos), span: { start, end: this.pos }, block: true });
         continue;
       }
       this.scanToken();
@@ -75,7 +94,7 @@ class Lexer {
       this.pushAt("dedent", this.pos, this.pos);
     }
     this.tokens.push({ kind: "eof", lexeme: "", span: { start: this.pos, end: this.pos } });
-    return { tokens: this.tokens, diagnostics: this.diagnostics };
+    return { tokens: this.tokens, diagnostics: this.diagnostics, comments: this.comments };
   }
 
   // -- indentation ----------------------------------------------------------
@@ -96,7 +115,9 @@ class Lexer {
         continue;
       }
       if (c === "#" || (c === "/" && this.peek(1) === "/")) {
+        const start = this.pos;
         while (!this.atEnd() && this.peek() !== "\n") this.pos += 1;
+        this.comments.push({ text: this.source.slice(start, this.pos), span: { start, end: this.pos }, block: false });
         if (!this.atEnd()) this.pos += 1;
         continue;
       }
