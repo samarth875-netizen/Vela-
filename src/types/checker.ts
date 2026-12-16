@@ -1024,12 +1024,6 @@ class Checker {
       case "readInt":
         this.requireArgs(0, expr);
         return { kind: "optional", inner: INT };
-      case "readLine":
-        this.requireArgs(0, expr);
-        return { kind: "optional", inner: STRING };
-      case "readInt":
-        this.requireArgs(0, expr);
-        return { kind: "optional", inner: INT };
       default:
         return UNIT_TYPE;
     }
