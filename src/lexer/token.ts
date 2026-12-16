@@ -22,6 +22,10 @@ export type TokenKind =
   | "kw_struct"
   | "kw_true"
   | "kw_false"
+  | "kw_for"
+  | "kw_in"
+  | "kw_break"
+  | "kw_continue"
   // operators
   | "plus"
   | "minus"
@@ -40,6 +44,7 @@ export type TokenKind =
   | "bang"
   | "arrow"
   | "dot"
+  | "dotdot"
   // punctuation
   | "lparen"
   | "rparen"
@@ -73,6 +78,10 @@ export const KEYWORDS: ReadonlyMap<string, TokenKind> = new Map<string, TokenKin
   ["struct", "kw_struct"],
   ["true", "kw_true"],
   ["false", "kw_false"],
+  ["for", "kw_for"],
+  ["in", "kw_in"],
+  ["break", "kw_break"],
+  ["continue", "kw_continue"],
 ]);
 
 /** Human readable name for a token kind, used in parser error messages. */
@@ -103,6 +112,7 @@ export function describeToken(kind: TokenKind): string {
     case "bang": return "'!'";
     case "arrow": return "'->'";
     case "dot": return "'.'";
+    case "dotdot": return "'..'";
     case "lparen": return "'('";
     case "rparen": return "')'";
     case "lbrace": return "'{'";

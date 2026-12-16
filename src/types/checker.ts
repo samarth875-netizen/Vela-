@@ -78,6 +78,7 @@ class Checker {
   private readonly globals = new TypeEnv();
   private readonly genericScopes: Map<string, Type>[] = [];
   private nextGenericId = 0;
+  private loopDepth = 0;
   private currentReturn: Type | null = null;
 
   check(program: Program): CheckResult {
@@ -212,8 +213,11 @@ class Checker {
       env.define(param.name.name, signature.params[i] ?? ERROR, false);
     });
     const previousReturn = this.currentReturn;
+    const previousLoopDepth = this.loopDepth;
     this.currentReturn = signature.result;
+    this.loopDepth = 0;
     this.checkBlock(decl.body, env);
+    this.loopDepth = previousLoopDepth;
     this.currentReturn = previousReturn;
     if (decl.returnType === null && this.unifier.resolve(signature.result).kind === "var") {
       this.unifier.unify(signature.result, UNIT_TYPE);
@@ -266,9 +270,41 @@ class Checker {
       case "while_stmt": {
         const condition = this.inferExpr(stmt.condition, env);
         this.expectBool(condition, stmt.condition.span);
+        this.loopDepth += 1;
         this.checkBlock(stmt.body, env);
+        this.loopDepth -= 1;
         return;
       }
+      case "for_stmt": {
+        const iterable = this.unifier.resolve(this.inferExpr(stmt.iterable, env));
+        let element: Type;
+        if (stmt.rangeEnd !== null) {
+          if (!this.unifier.unify(iterable, INT)) this.mismatch(INT, iterable, stmt.iterable.span);
+          const end = this.inferExpr(stmt.rangeEnd, env);
+          if (!this.unifier.unify(end, INT)) this.mismatch(INT, end, stmt.rangeEnd.span);
+          element = INT;
+        } else if (iterable.kind === "array") {
+          element = iterable.element;
+        } else if (iterable.kind === "var") {
+          element = this.unifier.fresh();
+          this.unifier.unify(iterable, { kind: "array", element });
+        } else {
+          this.error("T0010", `cannot iterate over ${showType(iterable)}`, stmt.iterable.span);
+          element = ERROR;
+        }
+        const loopEnv = new TypeEnv(env);
+        loopEnv.define(stmt.name.name, element, true);
+        this.loopDepth += 1;
+        this.checkBlock(stmt.body, loopEnv);
+        this.loopDepth -= 1;
+        return;
+      }
+      case "break_stmt":
+      case "continue_stmt":
+        if (this.loopDepth === 0) {
+          this.error("T0014", `'${stmt.kind === "break_stmt" ? "break" : "continue"}' outside of a loop`, stmt.span);
+        }
+        return;
       case "return_stmt": {
         if (this.currentReturn === null) {
           this.error("T0011", "'return' outside of a function", stmt.span);

@@ -306,7 +306,14 @@ class Lexer {
       case "[": this.bracketDepth += 1; this.push("lbracket", start); return;
       case "]": this.bracketDepth = Math.max(0, this.bracketDepth - 1); this.push("rbracket", start); return;
       case ",": this.push("comma", start); return;
-      case ".": this.push("dot", start); return;
+      case ".":
+        if (this.peek() === ".") {
+          this.pos += 1;
+          this.push("dotdot", start);
+        } else {
+          this.push("dot", start);
+        }
+        return;
       case ":": this.push("colon", start); return;
       case ";": this.push("semicolon", start); return;
       default:

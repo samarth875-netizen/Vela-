@@ -3,6 +3,7 @@ import type {
   Block,
   Expr,
   FnDecl,
+  ForStmt,
   LetDecl,
   Program,
   Stmt,
@@ -63,14 +64,15 @@ class ChunkBuilder {
 
   /** Points a previously emitted jump at the current end of the code. */
   patchJump(at: number): void {
+    this.patchJumpTo(at, this.code.length);
+  }
+
+  patchJumpTo(at: number, target: number): void {
     const instruction = this.code[at];
-    if (
-      instruction === undefined ||
-      (instruction.op !== "JUMP" && instruction.op !== "JUMP_IF_FALSE" && instruction.op !== "JUMP_IF_TRUE")
-    ) {
+    if (instruction === undefined || !isJumpInstruction(instruction)) {
       throw new Error("internal error: patchJump on a non-jump instruction");
     }
-    instruction.target = this.code.length;
+    instruction.target = target;
   }
 
   build(): Chunk {
@@ -78,10 +80,26 @@ class ChunkBuilder {
   }
 }
 
+type JumpInstruction = Extract<Instruction, { target: number }>;
+
+function isJumpInstruction(instruction: Instruction): instruction is JumpInstruction {
+  return (
+    instruction.op === "JUMP" ||
+    instruction.op === "JUMP_IF_FALSE" ||
+    instruction.op === "JUMP_IF_TRUE" ||
+    instruction.op === "LOOP"
+  );
+}
+
 interface LocalBinding {
   readonly slot: number;
   readonly mutable: boolean;
   captured: boolean;
+}
+
+interface LoopContext {
+  readonly breakJumps: number[];
+  readonly continueJumps: number[];
 }
 
 interface Context {
@@ -92,6 +110,7 @@ interface Context {
   readonly isTopLevel: boolean;
   readonly enclosing: Context | null;
   readonly upvalues: UpvalueCapture[];
+  readonly loops: LoopContext[];
 }
 
 class Compiler {
@@ -107,6 +126,7 @@ class Compiler {
       isTopLevel: true,
       enclosing: null,
       upvalues: [],
+      loops: [],
     });
     this.beginScope();
     for (const declaration of program.declarations) {
@@ -156,6 +176,7 @@ class Compiler {
       isTopLevel: false,
       enclosing,
       upvalues: [],
+      loops: [],
     });
     this.beginScope();
     for (const param of decl.params) this.declareLocal(param.name.name, false);
@@ -219,10 +240,30 @@ class Compiler {
         this.compileExpr(stmt.condition);
         const exitJump = this.emit({ op: "JUMP_IF_FALSE", target: 0 }, stmt.condition.span);
         this.emit({ op: "POP" }, stmt.condition.span);
+        const loop: LoopContext = { breakJumps: [], continueJumps: [] };
+        this.current().loops.push(loop);
         this.compileBlock(stmt.body);
+        this.current().loops.pop();
         this.emit({ op: "LOOP", target: loopStart }, stmt.span);
         this.patch(exitJump);
         this.emit({ op: "POP" }, stmt.span);
+        for (const jump of loop.breakJumps) this.patch(jump);
+        for (const jump of loop.continueJumps) this.patchTo(jump, loopStart);
+        return;
+      }
+      case "for_stmt":
+        this.compileFor(stmt);
+        return;
+      case "break_stmt": {
+        const loop = this.currentLoop();
+        if (loop === null) return;
+        loop.breakJumps.push(this.emit({ op: "JUMP", target: 0 }, stmt.span));
+        return;
+      }
+      case "continue_stmt": {
+        const loop = this.currentLoop();
+        if (loop === null) return;
+        loop.continueJumps.push(this.emit({ op: "LOOP", target: 0 }, stmt.span));
         return;
       }
       case "return_stmt": {
@@ -237,6 +278,91 @@ class Compiler {
         return;
       }
     }
+  }
+
+  private compileFor(stmt: ForStmt): void {
+    this.beginScope();
+
+    if (stmt.rangeEnd !== null) {
+      const startSlot = this.declareLocal("$start", false);
+      const endSlot = this.declareLocal("$end", false);
+      const variableSlot = this.declareLocal(stmt.name.name, true);
+
+      this.compileExpr(stmt.iterable);
+      this.emit({ op: "DEFINE_LOCAL", slot: startSlot }, stmt.span);
+      this.compileExpr(stmt.rangeEnd);
+      this.emit({ op: "DEFINE_LOCAL", slot: endSlot }, stmt.span);
+
+      const loopStart = this.current().builder.code.length;
+      this.emit({ op: "GET_LOCAL", slot: startSlot }, stmt.span);
+      this.emit({ op: "GET_LOCAL", slot: endSlot }, stmt.span);
+      this.emit({ op: "LT" }, stmt.span);
+      const exitJump = this.emit({ op: "JUMP_IF_FALSE", target: 0 }, stmt.span);
+      this.emit({ op: "POP" }, stmt.span);
+      this.emit({ op: "GET_LOCAL", slot: startSlot }, stmt.span);
+      this.emit({ op: "DEFINE_LOCAL", slot: variableSlot }, stmt.span);
+
+      const loop: LoopContext = { breakJumps: [], continueJumps: [] };
+      this.current().loops.push(loop);
+      this.compileBlock(stmt.body);
+      this.current().loops.pop();
+
+      const continueTarget = this.current().builder.code.length;
+      for (const jump of loop.continueJumps) this.patchTo(jump, continueTarget);
+      this.emit({ op: "CLOSE_LOCAL", slot: variableSlot }, stmt.span);
+      this.emit({ op: "GET_LOCAL", slot: startSlot }, stmt.span);
+      this.emitConstant(intVal(1), stmt.span);
+      this.emit({ op: "ADD" }, stmt.span);
+      this.emit({ op: "SET_LOCAL", slot: startSlot }, stmt.span);
+      this.emit({ op: "POP" }, stmt.span);
+      this.emit({ op: "LOOP", target: loopStart }, stmt.span);
+
+      this.patch(exitJump);
+      this.emit({ op: "POP" }, stmt.span);
+      for (const jump of loop.breakJumps) this.patch(jump);
+    } else {
+      const arraySlot = this.declareLocal("$array", false);
+      const indexSlot = this.declareLocal("$index", false);
+      const variableSlot = this.declareLocal(stmt.name.name, true);
+
+      this.compileExpr(stmt.iterable);
+      this.emit({ op: "DEFINE_LOCAL", slot: arraySlot }, stmt.span);
+      this.emitConstant(intVal(0), stmt.span);
+      this.emit({ op: "DEFINE_LOCAL", slot: indexSlot }, stmt.span);
+
+      const loopStart = this.current().builder.code.length;
+      this.emit({ op: "GET_LOCAL", slot: indexSlot }, stmt.span);
+      this.emit({ op: "GET_LOCAL", slot: arraySlot }, stmt.span);
+      this.emit({ op: "LEN" }, stmt.span);
+      this.emit({ op: "LT" }, stmt.span);
+      const exitJump = this.emit({ op: "JUMP_IF_FALSE", target: 0 }, stmt.span);
+      this.emit({ op: "POP" }, stmt.span);
+      this.emit({ op: "GET_LOCAL", slot: arraySlot }, stmt.span);
+      this.emit({ op: "GET_LOCAL", slot: indexSlot }, stmt.span);
+      this.emit({ op: "GET_INDEX" }, stmt.span);
+      this.emit({ op: "DEFINE_LOCAL", slot: variableSlot }, stmt.span);
+
+      const loop: LoopContext = { breakJumps: [], continueJumps: [] };
+      this.current().loops.push(loop);
+      this.compileBlock(stmt.body);
+      this.current().loops.pop();
+
+      const continueTarget = this.current().builder.code.length;
+      for (const jump of loop.continueJumps) this.patchTo(jump, continueTarget);
+      this.emit({ op: "CLOSE_LOCAL", slot: variableSlot }, stmt.span);
+      this.emit({ op: "GET_LOCAL", slot: indexSlot }, stmt.span);
+      this.emitConstant(intVal(1), stmt.span);
+      this.emit({ op: "ADD" }, stmt.span);
+      this.emit({ op: "SET_LOCAL", slot: indexSlot }, stmt.span);
+      this.emit({ op: "POP" }, stmt.span);
+      this.emit({ op: "LOOP", target: loopStart }, stmt.span);
+
+      this.patch(exitJump);
+      this.emit({ op: "POP" }, stmt.span);
+      for (const jump of loop.breakJumps) this.patch(jump);
+    }
+
+    this.endScope();
   }
 
   // -- expressions --------------------------------------------------------
@@ -445,7 +571,16 @@ class Compiler {
     return this.current().builder.emit(instruction, span);
   }
 
+  private currentLoop(): LoopContext | null {
+    const loops = this.current().loops;
+    return loops.length === 0 ? null : loops[loops.length - 1]!;
+  }
+
   private patch(at: number): void {
     this.current().builder.patchJump(at);
+  }
+
+  private patchTo(at: number, target: number): void {
+    this.current().builder.patchJumpTo(at, target);
   }
 }

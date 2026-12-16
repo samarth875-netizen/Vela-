@@ -160,3 +160,11 @@ test("generic array element access", () => {
     [],
   );
 });
+
+test("break outside a loop", () => {
+  assert.deepEqual(checkSource("fn main() { break; }"), ["T0014"]);
+});
+
+test("iterating a non-array", () => {
+  assert.deepEqual(checkSource("fn main() { for x in 1 { print(x); } }"), ["T0010"]);
+});

@@ -7,6 +7,7 @@ import { callBuiltin } from "../runtime/builtins.ts";
 import {
   UNIT,
   arrayVal,
+  intVal,
   structVal,
   typeNameOf,
   type ArrayValue,
@@ -233,6 +234,18 @@ class VM {
           object.elements[index.value] = value;
           this.stack.push(value);
           break;
+        }
+        case "LEN": {
+          const value = this.pop(span);
+          if (value.kind === "array") {
+            this.stack.push(intVal(value.elements.length));
+            break;
+          }
+          if (value.kind === "string") {
+            this.stack.push(intVal(value.value.length));
+            break;
+          }
+          throw new VelaRuntimeError(`len expects an array or string, got ${typeNameOf(value)}`, span);
         }
         case "ADD":
         case "SUB":

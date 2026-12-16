@@ -182,3 +182,17 @@ test("python-style struct declaration", () => {
   if (decl.kind !== "struct_decl") return assert.fail("expected struct");
   assert.equal(decl.fields.length, 2);
 });
+
+test("for loops over arrays and ranges", () => {
+  const { program, diagnostics } = parse(
+    "fn main() { for x in [1, 2] { print(x); } for i in 0..3 { print(i); } }",
+  );
+  assert.equal(diagnostics.length, 0);
+  const fn = program.declarations[0]!;
+  if (fn.kind !== "fn_decl") return assert.fail("expected fn");
+  assert.equal(fn.body.statements[0]!.kind, "for_stmt");
+  const second = fn.body.statements[1]!;
+  assert.equal(second.kind, "for_stmt");
+  if (second.kind !== "for_stmt") return;
+  assert.ok(second.rangeEnd !== null);
+});

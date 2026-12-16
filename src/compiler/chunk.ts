@@ -19,6 +19,7 @@ export type Instruction =
   | { op: "SET_FIELD"; name: string }
   | { op: "GET_INDEX" }
   | { op: "SET_INDEX" }
+  | { op: "LEN" }
   | { op: "ADD" }
   | { op: "SUB" }
   | { op: "MUL" }

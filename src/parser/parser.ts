@@ -6,9 +6,12 @@ import type {
   ArrayLit,
   BinaryOp,
   Block,
+  BreakStmt,
+  ContinueStmt,
   Decl,
   Expr,
   FnDecl,
+  ForStmt,
   Ident,
   IfStmt,
   LetDecl,
@@ -240,6 +243,9 @@ class Parser {
     if (this.check("kw_fn")) return this.parseFnDecl();
     if (this.check("kw_if")) return this.parseIfStmt();
     if (this.check("kw_while")) return this.parseWhileStmt();
+    if (this.check("kw_for")) return this.parseForStmt();
+    if (this.check("kw_break")) return this.parseBreakStmt();
+    if (this.check("kw_continue")) return this.parseContinueStmt();
     if (this.check("kw_return")) return this.parseReturnStmt();
     if (this.check("lbrace")) return this.parseBlock();
 
@@ -272,6 +278,28 @@ class Parser {
     const condition = this.parseExpression();
     const body = this.parseBlock();
     return { kind: "while_stmt", condition, body, span: mergeSpans(start.span, body.span) };
+  }
+
+  private parseForStmt(): ForStmt {
+    const start = this.advance(); // 'for'
+    const name = this.parseIdent("Expected a loop variable name");
+    this.expect("kw_in", "Expected 'in' after the loop variable");
+    const iterable = this.parseExpression();
+    const rangeEnd = this.match("dotdot") ? this.parseExpression() : null;
+    const body = this.parseBlock();
+    return { kind: "for_stmt", name, iterable, rangeEnd, body, span: mergeSpans(start.span, body.span) };
+  }
+
+  private parseBreakStmt(): BreakStmt {
+    const start = this.advance(); // 'break'
+    this.endStatement();
+    return { kind: "break_stmt", span: start.span };
+  }
+
+  private parseContinueStmt(): ContinueStmt {
+    const start = this.advance(); // 'continue'
+    this.endStatement();
+    return { kind: "continue_stmt", span: start.span };
   }
 
   private parseReturnStmt(): ReturnStmt {

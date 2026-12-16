@@ -230,6 +230,62 @@ def main():
   );
 });
 
+test("for loops, break and continue agree", () => {
+  assert.deepEqual(
+    agree(`
+      fn main() {
+        let total = 0;
+        for x in [1, 2, 3, 4] {
+          if x == 3 { continue; }
+          total = total + x;
+        }
+        for i in 0..5 {
+          if i == 2 { break; }
+          total = total + i;
+        }
+        print(total);
+      }
+    `),
+    ["8"],
+  );
+});
+
+test("nested loops break only the inner loop", () => {
+  assert.deepEqual(
+    agree(`
+      fn main() {
+        for i in 0..3 {
+          for j in 0..3 {
+            if j == 1 { break; }
+            print(i * 10 + j);
+          }
+        }
+      }
+    `),
+    ["0", "10", "20"],
+  );
+});
+
+test("continue in a while loop agrees", () => {
+  assert.deepEqual(
+    agree(`
+      fn main() {
+        let i = 0;
+        while i < 5 {
+          i = i + 1;
+          if i % 2 == 0 { continue; }
+          print(i);
+        }
+      }
+    `),
+    ["1", "3", "5"],
+  );
+});
+
+test("python-style for loop agrees", () => {
+  assert.deepEqual(agree("def main():\n  for i in 0..3:\n    print(i)\n"), ["0", "1", "2"]);
+});
+
 test("both backends report the same error for division by zero", () => {
   const { program } = parse("fn main() { print(1 / 0); }");
   const interpreted = errorFrom(() => runProgram(program));

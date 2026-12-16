@@ -46,6 +46,10 @@ class ReturnSignal {
   }
 }
 
+class BreakSignal {}
+
+class ContinueSignal {}
+
 class Interpreter {
   private readonly globals = new Env();
   private readonly structs = new Map<string, Map<string, TypeExpr>>();
@@ -135,9 +139,40 @@ class Interpreter {
         for (;;) {
           const condition = this.expectBool(this.eval(stmt.condition, env), stmt.condition.span);
           if (!condition) return;
-          this.execBlock(stmt.body, env);
+          if (this.runLoopBody(stmt.body, env) === "break") return;
         }
       }
+      case "for_stmt": {
+        const iterable = this.eval(stmt.iterable, env);
+        if (stmt.rangeEnd !== null) {
+          if (iterable.kind !== "int") {
+            throw new VelaRuntimeError(`range start must be int, got ${typeNameOf(iterable)}`, stmt.iterable.span);
+          }
+          const end = this.eval(stmt.rangeEnd, env);
+          if (end.kind !== "int") {
+            throw new VelaRuntimeError(`range end must be int, got ${typeNameOf(end)}`, stmt.rangeEnd.span);
+          }
+          for (let i = iterable.value; i < end.value; i += 1) {
+            const loopEnv = new Env(env);
+            loopEnv.define(stmt.name.name, intVal(i), true);
+            if (this.runLoopBody(stmt.body, loopEnv) === "break") return;
+          }
+          return;
+        }
+        if (iterable.kind !== "array") {
+          throw new VelaRuntimeError(`cannot iterate over ${typeNameOf(iterable)}`, stmt.iterable.span);
+        }
+        for (const element of iterable.elements) {
+          const loopEnv = new Env(env);
+          loopEnv.define(stmt.name.name, element, true);
+          if (this.runLoopBody(stmt.body, loopEnv) === "break") return;
+        }
+        return;
+      }
+      case "break_stmt":
+        throw new BreakSignal();
+      case "continue_stmt":
+        throw new ContinueSignal();
       case "return_stmt":
         throw new ReturnSignal(stmt.value === null ? UNIT : this.eval(stmt.value, env));
       case "expr_stmt":
@@ -147,6 +182,17 @@ class Interpreter {
   }
 
   // -- expressions --------------------------------------------------------
+
+  private runLoopBody(body: Block, loopEnv: Env): "break" | "continue" | null {
+    try {
+      this.execBlock(body, loopEnv);
+      return null;
+    } catch (signal) {
+      if (signal instanceof BreakSignal) return "break";
+      if (signal instanceof ContinueSignal) return "continue";
+      throw signal;
+    }
+  }
 
   private eval(expr: Expr, env: Env): Value {
     switch (expr.kind) {

@@ -55,7 +55,17 @@ export interface LetDecl extends Node {
 
 // -- statements -----------------------------------------------------------
 
-export type Stmt = LetDecl | IfStmt | WhileStmt | ReturnStmt | ExprStmt | Block | FnDecl;
+export type Stmt =
+  | LetDecl
+  | IfStmt
+  | WhileStmt
+  | ForStmt
+  | BreakStmt
+  | ContinueStmt
+  | ReturnStmt
+  | ExprStmt
+  | Block
+  | FnDecl;
 
 export interface Block extends Node {
   readonly kind: "block";
@@ -73,6 +83,24 @@ export interface WhileStmt extends Node {
   readonly kind: "while_stmt";
   readonly condition: Expr;
   readonly body: Block;
+}
+
+export interface ForStmt extends Node {
+  readonly kind: "for_stmt";
+  readonly name: Ident;
+  /** The array expression, or the start of a range. */
+  readonly iterable: Expr;
+  /** Non-null for a range loop: `for i in start..end`. */
+  readonly rangeEnd: Expr | null;
+  readonly body: Block;
+}
+
+export interface BreakStmt extends Node {
+  readonly kind: "break_stmt";
+}
+
+export interface ContinueStmt extends Node {
+  readonly kind: "continue_stmt";
 }
 
 export interface ReturnStmt extends Node {

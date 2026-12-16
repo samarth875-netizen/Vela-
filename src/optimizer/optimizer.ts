@@ -40,6 +40,16 @@ function optimizeStmt(stmt: Stmt): Stmt {
       return { ...stmt, initializer: optimizeExpr(stmt.initializer) };
     case "fn_decl":
       return { ...stmt, body: optimizeBlock(stmt.body) };
+    case "for_stmt":
+      return {
+        ...stmt,
+        iterable: optimizeExpr(stmt.iterable),
+        rangeEnd: stmt.rangeEnd === null ? null : optimizeExpr(stmt.rangeEnd),
+        body: optimizeBlock(stmt.body),
+      };
+    case "break_stmt":
+    case "continue_stmt":
+      return stmt;
     case "block":
       return optimizeBlock(stmt);
     case "if_stmt":
