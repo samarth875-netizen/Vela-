@@ -35,3 +35,4 @@ configured, and recorded manually here per session.
 | 2026-12-16 | Quality | 2 | Token-level mutation fuzzer, VM/interp step limits, string/array resource caps, parser progress guards (OOM fix) |
 | 2026-12-16 | Developer experience | 3 | In-language test framework: `test` blocks, `assert` builtin, `vela test` command, dual-backend runners |
 | 2026-12-16 | Developer experience | 1 | TextMate grammar and language configuration for editors, Zed notes, JSON smoke tests |
+| 2026-12-16 | Ecosystem | 3 | Package manager: `vela.toml` parser, dependency-aware loader resolution, `vela pkg init/lock/list`, lockfile, tests |

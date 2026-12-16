@@ -11,6 +11,7 @@ import { VelaRuntimeError } from "../runtime/errors.ts";
 import { fuzz } from "../fuzz/harness.ts";
 import { optimize } from "../optimizer/optimizer.ts";
 import { loadProgram, mapDiagnostic, type LoadedProgram } from "../loader/loader.ts";
+import { findManifest, initPackage, lockPackage, readManifest, MANIFEST_FILE } from "../pkg/manager.ts";
 import type { Program } from "../ast/ast.ts";
 
 const [command, ...args] = process.argv.slice(2);
@@ -23,6 +24,7 @@ switch (command) {
   case "disasm": disasmFile(args); break;
   case "repl": await repl(); break;
   case "fuzz": runFuzz(args); break;
+  case "pkg": runPkg(args); break;
   case undefined: usage(); break;
   default:
     console.error(`unknown command '${command}'`);
@@ -41,6 +43,7 @@ usage:
   vela disasm <file>       print the bytecode
   vela repl                interactive prompt
   vela fuzz [count] [seed]  run the differential fuzzer
+  vela pkg <init|lock|list> manage the package manifest and lockfile
 
 imports:
   import "utils.vela";     inline a file relative to the current one
@@ -180,6 +183,52 @@ function runFuzz(args: readonly string[]): void {
     console.error(`--- vm ---\n${failure.executed}`);
   }
   process.exitCode = 1;
+}
+
+function runPkg(args: readonly string[]): void {
+  const [subcommand] = args;
+  switch (subcommand) {
+    case "init": {
+      const result = initPackage(process.cwd());
+      console.log(`${result.message}: ${result.path}`);
+      return;
+    }
+    case "lock": {
+      const manifestPath = findManifest(process.cwd());
+      if (manifestPath === null) {
+        console.error(`error: no ${MANIFEST_FILE} found`);
+        process.exitCode = 1;
+        return;
+      }
+      const result = lockPackage(manifestPath);
+      for (const diagnostic of result.diagnostics) {
+        console.error(`${diagnostic.severity}[${diagnostic.code}]: ${diagnostic.message}`);
+      }
+      console.log(`locked ${result.locked} dependenc${result.locked === 1 ? "y" : "ies"} -> ${result.path}`);
+      if (result.diagnostics.length > 0) process.exitCode = 1;
+      return;
+    }
+    case "list": {
+      const manifestPath = findManifest(process.cwd());
+      if (manifestPath === null) {
+        console.error(`error: no ${MANIFEST_FILE} found`);
+        process.exitCode = 1;
+        return;
+      }
+      const { manifest, diagnostics } = readManifest(manifestPath);
+      for (const diagnostic of diagnostics) console.error(`${diagnostic.severity}[${diagnostic.code}]: ${diagnostic.message}`);
+      if (manifest === null) {
+        process.exitCode = 1;
+        return;
+      }
+      console.log(`${manifest.name} ${manifest.version}`);
+      for (const [name, path] of manifest.dependencies) console.log(`  ${name} -> ${path}`);
+      return;
+    }
+    default:
+      console.error("usage: vela pkg <init|lock|list>");
+      process.exitCode = 1;
+  }
 }
 
 async function repl(): Promise<void> {
