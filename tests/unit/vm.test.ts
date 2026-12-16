@@ -456,6 +456,28 @@ test("methods agree", () => {
   );
 });
 
+test("traits with dynamic dispatch agree", () => {
+  assert.deepEqual(
+    agree(`
+      trait Shape { fn area(self: Shape) -> float; }
+      struct Circle { r: float; }
+      struct Square { side: float; }
+      impl Shape for Circle {
+        fn area(self: Circle) -> float { return 3.14 * self.r * self.r; }
+      }
+      impl Shape for Square {
+        fn area(self: Square) -> float { return self.side * self.side; }
+      }
+      fn describe(s: Shape) -> float { return s.area(); }
+      fn main() {
+        print(describe(Circle { r: 2.0 }));
+        print(describe(Square { side: 3.0 }));
+      }
+    `),
+    ["12.56", "9"],
+  );
+});
+
 test("both backends report the same error for division by zero", () => {
   const { program } = parse("fn main() { print(1 / 0); }");
   const interpreted = errorFrom(() => runProgram(program));

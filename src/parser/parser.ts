@@ -19,6 +19,7 @@ import type {
   LetDecl,
   MatchArm,
   MatchExpr,
+  MethodSig,
   Param,
   Pattern,
   Program,
@@ -29,6 +30,7 @@ import type {
   StructFieldInit,
   StructLit,
   TypeExpr,
+  TraitDecl,
   VariantDecl,
   WhileStmt,
 } from "../ast/ast.ts";
@@ -100,6 +102,7 @@ class Parser {
       case "kw_struct": return this.parseStructDecl();
       case "kw_enum": return this.parseEnumDecl();
       case "kw_impl": return this.parseImplBlock();
+      case "kw_trait": return this.parseTraitDecl();
       case "kw_let":
       case "kw_const": return this.parseLetDecl();
       case "eof": return null;
@@ -235,7 +238,12 @@ class Parser {
 
   private parseImplBlock(): ImplBlock {
     const start = this.advance(); // 'impl'
-    const typeName = this.parseIdent("Expected a type name after 'impl'");
+    let typeName = this.parseIdent("Expected a type name after 'impl'");
+    let traitName: Ident | null = null;
+    if (this.match("kw_for")) {
+      traitName = typeName;
+      typeName = this.parseIdent("Expected a type name after 'for'");
+    }
     const methods: FnDecl[] = [];
     let end: Span;
 
@@ -268,7 +276,52 @@ class Parser {
       end = this.expect("rbrace", "Expected '}' after methods").span;
     }
 
-    return { kind: "impl_block", typeName, methods, span: mergeSpans(start.span, end) };
+    return { kind: "impl_block", traitName, typeName, methods, span: mergeSpans(start.span, end) };
+  }
+
+  private parseTraitDecl(): TraitDecl {
+    const start = this.advance(); // 'trait'
+    const name = this.parseIdent("Expected a trait name");
+    const methods: MethodSig[] = [];
+    let end: Span;
+
+    if (this.check("colon")) {
+      this.advance();
+      this.expect("newline", "Expected a newline after ':'");
+      this.skipNewlines();
+      this.expect("indent", "Expected an indented method list");
+      for (;;) {
+        this.skipNewlines();
+        if (this.check("dedent") || this.check("eof")) break;
+        methods.push(this.parseMethodSig());
+      }
+      end = this.expect("dedent", "Expected the end of the method list").span;
+    } else {
+      this.expect("lbrace", "Expected '{' or ':' after trait name");
+      while (!this.check("rbrace") && !this.check("eof")) {
+        methods.push(this.parseMethodSig());
+      }
+      end = this.expect("rbrace", "Expected '}' after method signatures").span;
+    }
+
+    return { kind: "trait_decl", name, methods, span: mergeSpans(start.span, end) };
+  }
+
+  private parseMethodSig(): MethodSig {
+    const start = this.expect("kw_fn", "Expected a method signature");
+    const name = this.parseIdent("Expected a method name");
+    this.expect("lparen", "Expected '(' after method name");
+    const params = this.parseParams();
+    this.expect("rparen", "Expected ')' after parameters");
+    const returnType = this.match("arrow") ? this.parseType() : null;
+    this.endStatement();
+    return {
+      kind: "method_sig",
+      name,
+      params,
+      returnType,
+      span: mergeSpans(start.span, this.previous().span),
+    };
   }
 
   private parseLetDecl(): LetDecl {

@@ -11,12 +11,26 @@ export interface Program extends Node {
 
 // -- declarations ---------------------------------------------------------
 
-export type Decl = FnDecl | StructDecl | LetDecl | EnumDecl | ImplBlock;
+export type Decl = FnDecl | StructDecl | LetDecl | EnumDecl | ImplBlock | TraitDecl;
 
 export interface ImplBlock extends Node {
   readonly kind: "impl_block";
+  readonly traitName: Ident | null;
   readonly typeName: Ident;
   readonly methods: readonly FnDecl[];
+}
+
+export interface MethodSig extends Node {
+  readonly kind: "method_sig";
+  readonly name: Ident;
+  readonly params: readonly Param[];
+  readonly returnType: TypeExpr | null;
+}
+
+export interface TraitDecl extends Node {
+  readonly kind: "trait_decl";
+  readonly name: Ident;
+  readonly methods: readonly MethodSig[];
 }
 
 export interface VariantDecl extends Node {

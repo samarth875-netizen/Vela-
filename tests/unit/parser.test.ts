@@ -256,3 +256,20 @@ test("python-style impl block", () => {
   if (impl.kind !== "impl_block") return assert.fail("expected impl block");
   assert.equal(impl.methods.length, 1);
 });
+
+test("trait declaration and trait impl", () => {
+  const { program, diagnostics } = parse(`
+trait Shape {
+  fn area(self: Shape) -> float;
+}
+struct Circle { r: float; }
+impl Shape for Circle {
+  fn area(self: Circle) -> float { return 3.14 * self.r * self.r; }
+}
+`);
+  assert.equal(diagnostics.length, 0, diagnostics.map((d) => d.message).join(", "));
+  assert.equal(program.declarations[0]!.kind, "trait_decl");
+  const impl = program.declarations[2]!;
+  if (impl.kind !== "impl_block") return assert.fail("expected impl");
+  assert.equal(impl.traitName?.name, "Shape");
+});

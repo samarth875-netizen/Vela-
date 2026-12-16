@@ -4,6 +4,7 @@ export type Type =
   | ArrayType
   | StructType
   | EnumType
+  | TraitType
   | OptionalType
   | FnType
   | BuiltinType
@@ -30,6 +31,11 @@ export interface StructType {
 
 export interface EnumType {
   readonly kind: "enum";
+  readonly name: string;
+}
+
+export interface TraitType {
+  readonly kind: "trait";
   readonly name: string;
 }
 
@@ -142,6 +148,8 @@ export class Unifier {
       }
       case "enum":
         return left.name === (right as EnumType).name;
+      case "trait":
+        return left.name === (right as TraitType).name;
       case "fn": {
         const other = right as FnType;
         if (left.params.length !== other.params.length) return false;
@@ -178,6 +186,8 @@ export function showType(type: Type): string {
     case "struct":
       return type.args.length === 0 ? type.name : `${type.name}<${type.args.map(showType).join(", ")}>`;
     case "enum":
+      return type.name;
+    case "trait":
       return type.name;
     case "optional":
       return `${showType(type.inner)}?`;

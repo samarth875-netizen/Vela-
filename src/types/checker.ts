@@ -91,6 +91,8 @@ class Checker {
   private readonly structs = new Map<string, StructInfo>();
   private readonly enums = new Map<string, Map<string, readonly Type[]>>();
   private readonly methods = new Map<string, Map<string, MethodInfo>>();
+  private readonly traits = new Map<string, Map<string, FnType>>();
+  private readonly implementations = new Map<string, Set<string>>();
   private readonly globals = new TypeEnv();
   private readonly genericScopes: Map<string, Type>[] = [];
   private nextGenericId = 0;
@@ -98,9 +100,11 @@ class Checker {
   private currentReturn: Type | null = null;
 
   check(program: Program): CheckResult {
+    this.registerTraitNames(program);
     this.registerEnumNames(program);
     this.declareStructs(program);
     this.declareEnumVariants(program);
+    this.declareTraitMethods(program);
     this.declareVariantConstructors(program);
     this.globals.define("print", { kind: "builtin", name: "print" }, false);
     this.globals.define("len", { kind: "builtin", name: "len" }, false);
@@ -144,6 +148,36 @@ class Checker {
         this.error("T0012", `struct '${decl.name.name}' is already declared`, decl.name.span);
       }
       this.structs.set(decl.name.name, { params, fields });
+    }
+  }
+
+  private registerTraitNames(program: Program): void {
+    for (const decl of program.declarations) {
+      if (decl.kind !== "trait_decl") continue;
+      if (this.traits.has(decl.name.name)) {
+        this.error("T0012", `trait '${decl.name.name}' is already declared`, decl.name.span);
+      }
+      this.traits.set(decl.name.name, new Map());
+    }
+  }
+
+  private declareTraitMethods(program: Program): void {
+    for (const decl of program.declarations) {
+      if (decl.kind !== "trait_decl") continue;
+      const methods = this.traits.get(decl.name.name);
+      if (methods === undefined) continue;
+      for (const method of decl.methods) {
+        if (methods.has(method.name.name)) {
+          this.error(
+            "T0012",
+            `method '${method.name.name}' is already declared in trait '${decl.name.name}'`,
+            method.name.span,
+          );
+        }
+        const params = method.params.map((param) => this.resolveTypeExpr(param.type));
+        const result = method.returnType === null ? this.unifier.fresh() : this.resolveTypeExpr(method.returnType);
+        methods.set(method.name.name, { kind: "fn", params, result });
+      }
     }
   }
 
@@ -272,6 +306,71 @@ class Checker {
       if (!this.structs.has(decl.typeName.name) && !this.enums.has(decl.typeName.name)) {
         this.error("T0003", `unknown type '${decl.typeName.name}'`, decl.typeName.span);
         continue;
+      }
+      if (decl.traitName !== null) {
+        const trait = this.traits.get(decl.traitName.name);
+        if (trait === undefined) {
+          this.error("T0003", `unknown trait '${decl.traitName.name}'`, decl.traitName.span);
+        } else {
+          const implType: Type = this.structs.has(decl.typeName.name)
+            ? { kind: "struct", name: decl.typeName.name, args: [] }
+            : { kind: "enum", name: decl.typeName.name };
+          for (const [methodName, traitSignature] of trait) {
+            const implemented = decl.methods.find((method) => method.name.name === methodName);
+            if (implemented === undefined) {
+              this.error(
+                "T0019",
+                `missing method '${methodName}' from trait '${decl.traitName.name}'`,
+                decl.typeName.span,
+              );
+              continue;
+            }
+            if (implemented.params.length !== traitSignature.params.length) {
+              this.error(
+                "T0019",
+                `method '${methodName}' must take ${traitSignature.params.length} parameter(s)`,
+                implemented.name.span,
+              );
+              continue;
+            }
+            const selfType = this.resolveTypeExpr(implemented.params[0]!.type);
+            if (!this.unifier.unify(selfType, implType)) {
+              this.error(
+                "T0019",
+                `first parameter of '${methodName}' must be '${decl.typeName.name}'`,
+                implemented.params[0]!.span,
+              );
+            }
+            for (let i = 1; i < traitSignature.params.length; i++) {
+              const traitParam = this.unifier.resolve(traitSignature.params[i]!);
+              if (traitParam.kind === "trait") continue;
+              const implParam = this.resolveTypeExpr(implemented.params[i]!.type);
+              if (!this.unifier.unify(traitParam, implParam)) {
+                this.error(
+                  "T0019",
+                  `parameter ${i + 1} of '${methodName}' does not match trait '${decl.traitName.name}'`,
+                  implemented.params[i]!.span,
+                );
+              }
+            }
+            if (implemented.returnType !== null) {
+              const traitResult = this.unifier.resolve(traitSignature.result);
+              if (traitResult.kind !== "trait") {
+                const implResult = this.resolveTypeExpr(implemented.returnType);
+                if (!this.unifier.unify(traitResult, implResult)) {
+                  this.error(
+                    "T0019",
+                    `return type of '${methodName}' does not match trait '${decl.traitName.name}'`,
+                    implemented.returnType.span,
+                  );
+                }
+              }
+            }
+          }
+          const implementedTraits = this.implementations.get(decl.typeName.name) ?? new Set<string>();
+          this.implementations.set(decl.typeName.name, implementedTraits);
+          implementedTraits.add(decl.traitName.name);
+        }
       }
       const methods = this.methods.get(decl.typeName.name) ?? new Map<string, MethodInfo>();
       this.methods.set(decl.typeName.name, methods);
@@ -513,6 +612,14 @@ class Checker {
       }
       case "field": {
         const object = this.unifier.resolve(this.inferExpr(expr.object, env));
+        if (object.kind === "trait") {
+          const method = this.traits.get(object.name)?.get(expr.field.name);
+          if (method === undefined) {
+            this.error("T0007", `trait '${object.name}' has no method '${expr.field.name}'`, expr.field.span);
+            return ERROR;
+          }
+          return { kind: "fn", params: method.params.slice(1), result: method.result };
+        }
         if (object.kind === "struct") {
           const fieldType = this.structField(object, expr.field.name);
           if (fieldType !== undefined) return fieldType;
@@ -970,6 +1077,7 @@ class Checker {
               return { kind: "struct", name: type.name, args };
             }
             if (this.enums.has(type.name)) return { kind: "enum", name: type.name };
+            if (this.traits.has(type.name)) return { kind: "trait", name: type.name };
             this.error("T0003", `unknown type '${type.name}'`, type.span);
             return ERROR;
         }
@@ -994,6 +1102,13 @@ class Checker {
   private isAssignable(target: Type, source: Type): boolean {
     if (this.unifier.unify(target, source)) return true;
     const resolved = this.unifier.resolve(target);
+    if (resolved.kind === "trait") {
+      const sourceType = this.unifier.resolve(source);
+      if (sourceType.kind === "struct" || sourceType.kind === "enum") {
+        return this.implementations.get(sourceType.name)?.has(resolved.name) === true;
+      }
+      return false;
+    }
     if (resolved.kind === "optional") return this.isAssignable(resolved.inner, source);
     return false;
   }

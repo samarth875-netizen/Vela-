@@ -318,3 +318,41 @@ test("unknown methods are reported", () => {
     ["T0007"],
   );
 });
+
+test("trait impls and trait-typed dispatch type-check", () => {
+  assert.deepEqual(
+    checkSource(`
+      trait Shape { fn area(self: Shape) -> float; }
+      struct Circle { r: float; }
+      impl Shape for Circle {
+        fn area(self: Circle) -> float { return 3.14 * self.r * self.r; }
+      }
+      fn describe(s: Shape) -> float { return s.area(); }
+      fn main() { print(describe(Circle { r: 2.0 })); }
+    `),
+    [],
+  );
+});
+
+test("missing trait methods are reported", () => {
+  assert.deepEqual(
+    checkSource(`
+      trait Shape { fn area(self: Shape) -> float; }
+      struct Circle { r: float; }
+      impl Shape for Circle { }
+    `),
+    ["T0019"],
+  );
+});
+
+test("types not implementing the trait are rejected", () => {
+  assert.deepEqual(
+    checkSource(`
+      trait Shape { fn area(self: Shape) -> float; }
+      struct Circle { r: float; }
+      fn describe(s: Shape) -> float { return s.area(); }
+      fn main() { print(describe(Circle { r: 2.0 })); }
+    `),
+    ["T0001"],
+  );
+});
