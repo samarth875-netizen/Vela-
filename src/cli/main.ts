@@ -12,6 +12,7 @@ import { fuzz } from "../fuzz/harness.ts";
 import { optimize } from "../optimizer/optimizer.ts";
 import { loadProgram, mapDiagnostic, type LoadedProgram } from "../loader/loader.ts";
 import { findManifest, initPackage, lockPackage, readManifest, MANIFEST_FILE } from "../pkg/manager.ts";
+import { startServer } from "../lsp/server.ts";
 import type { Program } from "../ast/ast.ts";
 
 const [command, ...args] = process.argv.slice(2);
@@ -25,6 +26,7 @@ switch (command) {
   case "repl": await repl(); break;
   case "fuzz": runFuzz(args); break;
   case "pkg": runPkg(args); break;
+  case "lsp": startServer(); break;
   case undefined: usage(); break;
   default:
     console.error(`unknown command '${command}'`);
@@ -45,6 +47,7 @@ usage:
   vela repl                interactive prompt
   vela fuzz [count] [seed]  run the differential fuzzer
   vela pkg <init|lock|list> manage the package manifest and lockfile
+  vela lsp                 start the language server on stdio
 
 imports:
   import "utils.vela";     inline a file relative to the current one

@@ -37,3 +37,4 @@ configured, and recorded manually here per session.
 | 2026-12-16 | Developer experience | 1 | TextMate grammar and language configuration for editors, Zed notes, JSON smoke tests |
 | 2026-12-16 | Ecosystem | 3 | Package manager: `vela.toml` parser, dependency-aware loader resolution, `vela pkg init/lock/list`, lockfile, tests |
 | 2026-12-16 | Debugger | 2 | Stack traces on runtime errors (frame unwinding), opcode profiler in the VM, `vela run --profile`, trace rendering in the CLI |
+| 2026-12-16 | Developer experience | 3 | LSP server: JSON-RPC framing, diagnostics publishing, hover, go-to-definition, completion, `vela lsp` command, tests |
