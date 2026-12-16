@@ -1,11 +1,13 @@
 import type {
   BinaryOp,
   Block,
+  EnumDecl,
   Expr,
   FnDecl,
   ForStmt,
   LetDecl,
   Param,
+  Pattern,
   Program,
   Stmt,
   StructDecl,
@@ -133,6 +135,7 @@ class Compiler {
     for (const declaration of program.declarations) {
       switch (declaration.kind) {
         case "struct_decl": this.compileStructDecl(declaration); break;
+        case "enum_decl": this.compileEnumDecl(declaration); break;
         case "fn_decl": this.compileFnDecl(declaration); break;
         case "let_decl": this.compileTopLevelLet(declaration); break;
       }
@@ -157,6 +160,15 @@ class Compiler {
       { op: "DEFINE_STRUCT", name: decl.name.name, fields: decl.fields.map((field) => field.name.name) },
       decl.span,
     );
+  }
+
+  private compileEnumDecl(decl: EnumDecl): void {
+    for (const variant of decl.variants) {
+      this.emit(
+        { op: "DEFINE_VARIANT", enumName: decl.name.name, variant: variant.name.name, arity: variant.fields.length },
+        variant.span,
+      );
+    }
   }
 
   private compileTopLevelLet(decl: LetDecl): void {
@@ -375,6 +387,76 @@ class Compiler {
     this.endScope();
   }
 
+  // -- match ------------------------------------------------------------------
+
+  private compileMatch(expr: Extract<Expr, { kind: "match_expr" }>): void {
+    this.beginScope();
+    const tempSlot = this.declareLocal("$match", false);
+    this.compileExpr(expr.scrutinee);
+    this.emit({ op: "DEFINE_LOCAL", slot: tempSlot }, expr.scrutinee.span);
+
+    const endJumps: number[] = [];
+    for (const arm of expr.arms) {
+      this.beginScope();
+      const failJumps: number[] = [];
+      this.compilePattern(arm.pattern, tempSlot, failJumps);
+      this.compileExpr(arm.body);
+      endJumps.push(this.emit({ op: "JUMP", target: 0 }, arm.span));
+      for (const jump of failJumps) this.patch(jump);
+      if (failJumps.length > 0) this.emit({ op: "POP" }, arm.span);
+      this.endScope();
+    }
+
+    this.emit({ op: "MATCH_FAIL" }, expr.span);
+    for (const jump of endJumps) this.patch(jump);
+    this.endScope();
+  }
+
+  /** Emits tests for `pattern` against the value in local `slot`. */
+  private compilePattern(pattern: Pattern, slot: number, failJumps: number[]): void {
+    switch (pattern.kind) {
+      case "wildcard_pattern":
+        return;
+      case "literal_pattern": {
+        this.emit({ op: "GET_LOCAL", slot }, pattern.span);
+        this.compileExpr(pattern.literal);
+        this.emit({ op: "EQ" }, pattern.span);
+        failJumps.push(this.emit({ op: "JUMP_IF_FALSE", target: 0 }, pattern.span));
+        this.emit({ op: "POP" }, pattern.span);
+        return;
+      }
+      case "ident_pattern": {
+        if (pattern.name.name === "_") return;
+        this.emit({ op: "GET_LOCAL", slot }, pattern.span);
+        this.emit({ op: "TEST_VARIANT", name: pattern.name.name }, pattern.span);
+        const variantJump = this.emit({ op: "JUMP_IF_FALSE", target: 0 }, pattern.span);
+        this.emit({ op: "POP" }, pattern.span);
+        const doneJump = this.emit({ op: "JUMP", target: 0 }, pattern.span);
+        this.patch(variantJump);
+        this.emit({ op: "POP" }, pattern.span);
+        const bindingSlot = this.declareLocal(pattern.name.name, false);
+        this.emit({ op: "GET_LOCAL", slot }, pattern.span);
+        this.emit({ op: "DEFINE_LOCAL", slot: bindingSlot }, pattern.span);
+        this.patch(doneJump);
+        return;
+      }
+      case "variant_pattern": {
+        this.emit({ op: "GET_LOCAL", slot }, pattern.span);
+        this.emit({ op: "TEST_VARIANT", name: pattern.name.name }, pattern.span);
+        failJumps.push(this.emit({ op: "JUMP_IF_FALSE", target: 0 }, pattern.span));
+        this.emit({ op: "POP" }, pattern.span);
+        pattern.args.forEach((arg, i) => {
+          const fieldSlot = this.declareLocal(`$field${i}`, false);
+          this.emit({ op: "GET_LOCAL", slot }, pattern.span);
+          this.emit({ op: "GET_VARIANT_FIELD", index: i }, pattern.span);
+          this.emit({ op: "DEFINE_LOCAL", slot: fieldSlot }, pattern.span);
+          this.compilePattern(arg, fieldSlot, failJumps);
+        });
+        return;
+      }
+    }
+  }
+
   // -- expressions --------------------------------------------------------
 
   private compileExpr(expr: Expr): void {
@@ -431,6 +513,9 @@ class Compiler {
         return;
       case "assign":
         this.compileAssign(expr);
+        return;
+      case "match_expr":
+        this.compileMatch(expr);
         return;
       case "fn_expr":
         this.compileFunctionPrototype("<lambda>", expr.params, expr.body, expr.span);

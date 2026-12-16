@@ -17,6 +17,8 @@ function optimizeDecl(decl: Decl): Decl {
   switch (decl.kind) {
     case "struct_decl":
       return decl;
+    case "enum_decl":
+      return decl;
     case "fn_decl":
       return { ...decl, body: optimizeBlock(decl.body) };
     case "let_decl":
@@ -107,6 +109,12 @@ function optimizeExpr(expr: Expr): Expr {
       return { ...expr, target: optimizeExpr(expr.target), value: optimizeExpr(expr.value) };
     case "fn_expr":
       return { ...expr, body: optimizeBlock(expr.body) };
+    case "match_expr":
+      return {
+        ...expr,
+        scrutinee: optimizeExpr(expr.scrutinee),
+        arms: expr.arms.map((arm) => ({ ...arm, body: optimizeExpr(arm.body) })),
+      };
   }
 }
 

@@ -6,7 +6,9 @@ import type {
   Expr,
   FnDecl,
   LetDecl,
+  MatchExpr,
   Param,
+  Pattern,
   Program,
   Stmt,
   TypeExpr,
@@ -76,6 +78,7 @@ class Checker {
   private readonly unifier = new Unifier();
   private readonly diagnostics: Diagnostic[] = [];
   private readonly structs = new Map<string, Map<string, Type>>();
+  private readonly enums = new Map<string, Map<string, readonly Type[]>>();
   private readonly globals = new TypeEnv();
   private readonly genericScopes: Map<string, Type>[] = [];
   private nextGenericId = 0;
@@ -83,7 +86,10 @@ class Checker {
   private currentReturn: Type | null = null;
 
   check(program: Program): CheckResult {
+    this.registerEnumNames(program);
     this.declareStructs(program);
+    this.declareEnumVariants(program);
+    this.declareVariantConstructors(program);
     this.globals.define("print", { kind: "builtin", name: "print" }, false);
     this.globals.define("len", { kind: "builtin", name: "len" }, false);
     this.globals.define("str", { kind: "builtin", name: "str" }, false);
@@ -101,8 +107,7 @@ class Checker {
 
   // -- declarations -------------------------------------------------------
 
-  private declareStructs(program: Program): void {
-    for (const decl of program.declarations) {
+  private declareStructs(program: Program): void {    for (const decl of program.declarations) {
       if (decl.kind !== "struct_decl") continue;
       const fields = new Map<string, Type>();
       for (const field of decl.fields) {
@@ -115,6 +120,45 @@ class Checker {
         this.error("T0012", `struct '${decl.name.name}' is already declared`, decl.name.span);
       }
       this.structs.set(decl.name.name, fields);
+    }
+  }
+
+  private registerEnumNames(program: Program): void {
+    for (const decl of program.declarations) {
+      if (decl.kind !== "enum_decl") continue;
+      if (this.enums.has(decl.name.name)) {
+        this.error("T0012", `enum '${decl.name.name}' is already declared`, decl.name.span);
+      }
+      this.enums.set(decl.name.name, new Map());
+    }
+  }
+
+  private declareEnumVariants(program: Program): void {
+    for (const decl of program.declarations) {
+      if (decl.kind !== "enum_decl") continue;
+      const variants = this.enums.get(decl.name.name);
+      if (variants === undefined) continue;
+      for (const variant of decl.variants) {
+        if (variants.has(variant.name.name)) {
+          this.error("T0012", `variant '${variant.name.name}' is already declared`, variant.name.span);
+        }
+        variants.set(variant.name.name, variant.fields.map((field) => this.resolveTypeExpr(field)));
+      }
+    }
+  }
+
+  private declareVariantConstructors(program: Program): void {
+    for (const decl of program.declarations) {
+      if (decl.kind !== "enum_decl") continue;
+      const enumType: Type = { kind: "enum", name: decl.name.name };
+      for (const variant of decl.variants) {
+        const fieldTypes = this.enums.get(decl.name.name)?.get(variant.name.name) ?? [];
+        const type: Type =
+          fieldTypes.length === 0 ? enumType : { kind: "fn", params: fieldTypes, result: enumType };
+        if (!this.globals.define(variant.name.name, type, false)) {
+          this.error("T0012", `'${variant.name.name}' is already defined`, variant.name.span);
+        }
+      }
     }
   }
 
@@ -441,6 +485,8 @@ class Checker {
         this.checkCallableBody(expr.params, expr.returnType, expr.body, signature, env);
         return signature;
       }
+      case "match_expr":
+        return this.inferMatch(expr, env);
       case "error_expr":
         return ERROR;
     }
@@ -653,6 +699,109 @@ class Checker {
     return valueType;
   }
 
+  // -- match ---------------------------------------------------------------
+
+  private inferMatch(expr: MatchExpr, env: TypeEnv): Type {
+    const scrutinee = this.inferExpr(expr.scrutinee, env);
+    const result = this.unifier.fresh();
+    const covered = new Set<string>();
+    let irrefutable = false;
+
+    for (const arm of expr.arms) {
+      const bindings = new Map<string, Type>();
+      this.checkPatternInto(arm.pattern, scrutinee, env, covered, bindings);
+
+      const armEnv = new TypeEnv(env);
+      for (const [name, type] of bindings) armEnv.define(name, type, false);
+      const bodyType = this.inferExpr(arm.body, armEnv);
+      if (!this.unifier.unify(result, bodyType)) this.mismatch(result, bodyType, arm.body.span);
+
+      if (arm.pattern.kind === "wildcard_pattern") irrefutable = true;
+      if (arm.pattern.kind === "ident_pattern") {
+        const fields = this.enumVariant(scrutinee, arm.pattern.name.name);
+        if (fields === undefined || arm.pattern.name.name === "_") irrefutable = true;
+      }
+    }
+
+    if (!irrefutable) {
+      const resolved = this.unifier.resolve(scrutinee);
+      if (resolved.kind === "enum") {
+        const variants = this.enums.get(resolved.name);
+        const missing = [...(variants?.keys() ?? [])].filter((variant) => !covered.has(variant));
+        if (missing.length > 0) {
+          this.error("T0015", `non-exhaustive match: missing ${missing.join(", ")}`, expr.span);
+        }
+      } else {
+        this.error("T0015", "match on this type requires a wildcard '_' arm", expr.span);
+      }
+    }
+
+    return result;
+  }
+
+  private checkPatternInto(
+    pattern: Pattern,
+    expected: Type,
+    env: TypeEnv,
+    covered: Set<string>,
+    bindings: Map<string, Type>,
+  ): void {
+    switch (pattern.kind) {
+      case "wildcard_pattern":
+        return;
+      case "literal_pattern": {
+        const literalType = this.inferExpr(pattern.literal, env);
+        if (!this.unifier.unify(expected, literalType)) this.mismatch(expected, literalType, pattern.span);
+        return;
+      }
+      case "ident_pattern": {
+        const fields = this.enumVariant(expected, pattern.name.name);
+        if (fields !== undefined) {
+          covered.add(pattern.name.name);
+          if (fields.length > 0) {
+            this.error("T0016", `variant '${pattern.name.name}' requires ${fields.length} field(s)`, pattern.span);
+          }
+          return;
+        }
+        if (pattern.name.name === "_") return;
+        this.bind(bindings, pattern.name.name, expected, pattern.span);
+        return;
+      }
+      case "variant_pattern": {
+        const fields = this.enumVariant(expected, pattern.name.name);
+        if (fields === undefined) {
+          this.error("T0016", `'${pattern.name.name}' is not a variant of ${showType(this.unifier.resolve(expected))}`, pattern.span);
+          return;
+        }
+        covered.add(pattern.name.name);
+        if (fields.length !== pattern.args.length) {
+          this.error(
+            "T0016",
+            `variant '${pattern.name.name}' expects ${fields.length} field(s), got ${pattern.args.length}`,
+            pattern.span,
+          );
+        }
+        const count = Math.min(fields.length, pattern.args.length);
+        for (let i = 0; i < count; i++) {
+          this.checkPatternInto(pattern.args[i]!, fields[i]!, env, covered, bindings);
+        }
+        return;
+      }
+    }
+  }
+
+  private bind(bindings: Map<string, Type>, name: string, type: Type, span: Span): void {
+    if (bindings.has(name)) this.error("T0017", `'${name}' is bound more than once in this pattern`, span);
+    else bindings.set(name, type);
+  }
+
+  /** Field types of `name` if it is a variant of the enum type, else undefined. */
+  private enumVariant(type: Type, name: string): readonly Type[] | undefined {
+    const resolved = this.unifier.resolve(type);
+    if (resolved.kind !== "enum") return undefined;
+    return this.enums.get(resolved.name)?.get(name);
+  }
+
   // -- helpers --------------------------------------------------------------
 
   private resolveTypeExpr(type: TypeExpr): Type {
@@ -670,6 +819,7 @@ class Checker {
           case "unit": return UNIT_TYPE;
           default:
             if (this.structs.has(type.name)) return { kind: "struct", name: type.name };
+            if (this.enums.has(type.name)) return { kind: "enum", name: type.name };
             this.error("T0003", `unknown type '${type.name}'`, type.span);
             return ERROR;
         }

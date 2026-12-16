@@ -20,6 +20,8 @@ export type TokenKind =
   | "kw_while"
   | "kw_return"
   | "kw_struct"
+  | "kw_enum"
+  | "kw_match"
   | "kw_true"
   | "kw_false"
   | "kw_for"
@@ -33,6 +35,7 @@ export type TokenKind =
   | "slash"
   | "percent"
   | "assign"
+  | "fat_arrow"
   | "eq"
   | "neq"
   | "lt"
@@ -76,6 +79,8 @@ export const KEYWORDS: ReadonlyMap<string, TokenKind> = new Map<string, TokenKin
   ["while", "kw_while"],
   ["return", "kw_return"],
   ["struct", "kw_struct"],
+  ["enum", "kw_enum"],
+  ["match", "kw_match"],
   ["true", "kw_true"],
   ["false", "kw_false"],
   ["for", "kw_for"],
@@ -101,6 +106,7 @@ export function describeToken(kind: TokenKind): string {
     case "slash": return "'/'";
     case "percent": return "'%'";
     case "assign": return "'='";
+    case "fat_arrow": return "'=>'";
     case "eq": return "'=='";
     case "neq": return "'!='";
     case "lt": return "'<'";

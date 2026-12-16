@@ -3,6 +3,7 @@ export type Type =
   | PrimitiveType
   | ArrayType
   | StructType
+  | EnumType
   | FnType
   | BuiltinType
   | GenericType
@@ -22,6 +23,11 @@ export interface ArrayType {
 
 export interface StructType {
   readonly kind: "struct";
+  readonly name: string;
+}
+
+export interface EnumType {
+  readonly kind: "enum";
   readonly name: string;
 }
 
@@ -118,6 +124,8 @@ export class Unifier {
         return this.unify(left.element, (right as ArrayType).element);
       case "struct":
         return left.name === (right as StructType).name;
+      case "enum":
+        return left.name === (right as EnumType).name;
       case "fn": {
         const other = right as FnType;
         if (left.params.length !== other.params.length) return false;
@@ -151,6 +159,8 @@ export function showType(type: Type): string {
     case "array":
       return `[${showType(type.element)}]`;
     case "struct":
+      return type.name;
+    case "enum":
       return type.name;
     case "fn":
       return `fn(${type.params.map(showType).join(", ")}) -> ${showType(type.result)}`;

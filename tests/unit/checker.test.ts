@@ -182,3 +182,56 @@ test("lambdas infer their return type", () => {
     [],
   );
 });
+
+test("non-exhaustive match is reported", () => {
+  assert.deepEqual(
+    checkSource(`
+      enum Color { Red; Green; Blue; }
+      fn f(c: Color) -> int {
+        return match c {
+          Red => 1,
+          Green => 2,
+        };
+      }
+    `),
+    ["T0015"],
+  );
+});
+
+test("exhaustive match passes", () => {
+  assert.deepEqual(
+    checkSource(`
+      enum Color { Red; Green; Blue; }
+      fn f(c: Color) -> int {
+        return match c {
+          Red => 1,
+          Green => 2,
+          Blue => 3,
+        };
+      }
+    `),
+    [],
+  );
+});
+
+test("match on a non-enum needs a wildcard", () => {
+  assert.deepEqual(
+    checkSource('fn f(n: int) -> string { return match n { 0 => "zero" }; }'),
+    ["T0015"],
+  );
+});
+
+test("match arms must have the same type", () => {
+  assert.deepEqual(
+    checkSource(`
+      enum Color { Red; Green; }
+      fn f(c: Color) -> int {
+        return match c {
+          Red => 1,
+          Green => "two",
+        };
+      }
+    `),
+    ["T0001"],
+  );
+});

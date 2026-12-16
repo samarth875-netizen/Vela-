@@ -42,6 +42,10 @@ export type Instruction =
   | { op: "BUILD_ARRAY"; count: number }
   | { op: "DEFINE_STRUCT"; name: string; fields: readonly string[] }
   | { op: "BUILD_STRUCT"; name: string; fields: readonly string[] }
+  | { op: "DEFINE_VARIANT"; enumName: string; variant: string; arity: number }
+  | { op: "TEST_VARIANT"; name: string }
+  | { op: "GET_VARIANT_FIELD"; index: number }
+  | { op: "MATCH_FAIL" }
   | { op: "CLOSURE"; protoIndex: number; upvalues: readonly UpvalueCapture[] };
 
 /** How a closure's upvalue is captured: from a local slot or an outer upvalue. */
@@ -109,6 +113,9 @@ function formatInstruction(instruction: Instruction): string {
     case "BUILD_ARRAY": return `BUILD_ARRAY ${instruction.count}`;
     case "DEFINE_STRUCT": return `DEFINE_STRUCT ${instruction.name} { ${instruction.fields.join(", ")} }`;
     case "BUILD_STRUCT": return `BUILD_STRUCT ${instruction.name} { ${instruction.fields.join(", ")} }`;
+    case "DEFINE_VARIANT": return `DEFINE_VARIANT ${instruction.variant} (${instruction.arity})`;
+    case "TEST_VARIANT": return `TEST_VARIANT ${instruction.name}`;
+    case "GET_VARIANT_FIELD": return `GET_VARIANT_FIELD ${instruction.index}`;
     case "CLOSURE": {
       const captures = instruction.upvalues
         .map((capture) => (capture.kind === "local" ? `local ${capture.slot}` : `upvalue ${capture.index}`))

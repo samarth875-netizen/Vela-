@@ -11,7 +11,19 @@ export interface Program extends Node {
 
 // -- declarations ---------------------------------------------------------
 
-export type Decl = FnDecl | StructDecl | LetDecl;
+export type Decl = FnDecl | StructDecl | LetDecl | EnumDecl;
+
+export interface VariantDecl extends Node {
+  readonly kind: "variant_decl";
+  readonly name: Ident;
+  readonly fields: readonly TypeExpr[];
+}
+
+export interface EnumDecl extends Node {
+  readonly kind: "enum_decl";
+  readonly name: Ident;
+  readonly variants: readonly VariantDecl[];
+}
 
 export interface Ident extends Node {
   readonly kind: "ident";
@@ -159,7 +171,46 @@ export type Expr =
   | StructLit
   | AssignExpr
   | FnExpr
+  | MatchExpr
   | ErrorExpr;
+
+// -- patterns ---------------------------------------------------------------
+
+export type Pattern = WildcardPattern | IdentPattern | LiteralPattern | VariantPattern;
+
+/** `_` */
+export interface WildcardPattern extends Node {
+  readonly kind: "wildcard_pattern";
+}
+
+/** A lowercase name binds the value; an enum variant name matches the variant. */
+export interface IdentPattern extends Node {
+  readonly kind: "ident_pattern";
+  readonly name: Ident;
+}
+
+export interface LiteralPattern extends Node {
+  readonly kind: "literal_pattern";
+  readonly literal: Expr;
+}
+
+/** `Circle(r)` or `Rect(w, h)`: variant with destructured fields. */
+export interface VariantPattern extends Node {
+  readonly kind: "variant_pattern";
+  readonly name: Ident;
+  readonly args: readonly Pattern[];
+}
+
+export interface MatchArm extends Node {
+  readonly pattern: Pattern;
+  readonly body: Expr;
+}
+
+export interface MatchExpr extends Node {
+  readonly kind: "match_expr";
+  readonly scrutinee: Expr;
+  readonly arms: readonly MatchArm[];
+}
 
 export interface IntLit extends Node {
   readonly kind: "int_lit";

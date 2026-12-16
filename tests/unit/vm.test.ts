@@ -315,6 +315,87 @@ test("lambdas capture outer locals", () => {
   );
 });
 
+test("enums and match agree", () => {
+  assert.deepEqual(
+    agree(`
+      enum Shape {
+        Circle(float);
+        Rect(float, float);
+        Empty;
+      }
+
+      fn area(s: Shape) -> float {
+        return match s {
+          Circle(r) => 3.14 * r * r,
+          Rect(w, h) => w * h,
+          Empty => 0.0,
+        };
+      }
+
+      fn main() {
+        print(area(Circle(1.0)));
+        print(area(Rect(2.0, 3.0)));
+        print(area(Empty));
+      }
+    `),
+    ["3.14", "6", "0"],
+  );
+});
+
+test("match with variant bindings agrees", () => {
+  assert.deepEqual(
+    agree(`
+      enum Option { Some(int); None; }
+      fn get(o: Option, fallback: int) -> int {
+        return match o {
+          Some(x) => x,
+          None => fallback,
+        };
+      }
+      fn main() {
+        print(get(Some(42), 0));
+        print(get(None, 7));
+      }
+    `),
+    ["42", "7"],
+  );
+});
+
+test("match on literals with a wildcard agrees", () => {
+  assert.deepEqual(
+    agree(`
+      fn describe(n: int) -> string {
+        return match n {
+          0 => "zero",
+          1 => "one",
+          _ => "many",
+        };
+      }
+      fn main() { print(describe(0)); print(describe(1)); print(describe(5)); }
+    `),
+    ["zero", "one", "many"],
+  );
+});
+
+test("python-style enum and match agree", () => {
+  assert.deepEqual(
+    agree(`
+enum Color:
+  Red
+  Green
+
+def name(c: Color) -> string:
+  return match c:
+    Red => "red"
+    Green => "green"
+
+def main():
+  print(name(Red))
+`),
+    ["red"],
+  );
+});
+
 test("both backends report the same error for division by zero", () => {
   const { program } = parse("fn main() { print(1 / 0); }");
   const interpreted = errorFrom(() => runProgram(program));

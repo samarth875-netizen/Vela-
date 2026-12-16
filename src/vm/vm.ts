@@ -7,6 +7,7 @@ import { callBuiltin } from "../runtime/builtins.ts";
 import {
   UNIT,
   arrayVal,
+  boolVal,
   intVal,
   structVal,
   typeNameOf,
@@ -330,8 +331,35 @@ class VM {
           this.stack.push(struct);
           break;
         }
-        case "CLOSURE": {
-          const constant = prototype.chunk.constants[instruction.protoIndex];
+        case "DEFINE_VARIANT": {
+          const value: Value =
+            instruction.arity === 0
+              ? { kind: "enum", enumName: instruction.enumName, variant: instruction.variant, fields: [] }
+              : {
+                  kind: "variant_ctor",
+                  enumName: instruction.enumName,
+                  variant: instruction.variant,
+                  arity: instruction.arity,
+                };
+          this.globals.set(instruction.variant, value);
+          break;
+        }
+        case "TEST_VARIANT": {
+          const value = this.pop(span);
+          this.stack.push(boolVal(value.kind === "enum" && value.variant === instruction.name));
+          break;
+        }
+        case "GET_VARIANT_FIELD": {
+          const value = this.pop(span);
+          if (value.kind !== "enum") throw new VelaRuntimeError(`cannot destructure ${typeNameOf(value)}`, span);
+          const field = value.fields[instruction.index];
+          if (field === undefined) throw new VelaRuntimeError("internal error: bad variant field", span);
+          this.stack.push(field);
+          break;
+        }
+        case "MATCH_FAIL":
+          throw new VelaRuntimeError("no match arm matched", span);
+        case "CLOSURE": {          const constant = prototype.chunk.constants[instruction.protoIndex];
           if (constant === undefined || constant.kind !== "proto") {
             throw new VelaRuntimeError("internal error: bad function constant", span);
           }
@@ -370,6 +398,15 @@ class VM {
 
   private callValue(callee: Value, args: Value[], span: Span): Value {
     if (callee.kind === "builtin") return callBuiltin(callee.name, args, span, this.output);
+    if (callee.kind === "variant_ctor") {
+      if (args.length !== callee.arity) {
+        throw new VelaRuntimeError(
+          `variant '${callee.variant}' expects ${callee.arity} field(s), got ${args.length}`,
+          span,
+        );
+      }
+      return { kind: "enum", enumName: callee.enumName, variant: callee.variant, fields: args };
+    }
     if (callee.kind === "vm_fn") {
       const prototype = callee.prototype;
       if (args.length !== prototype.arity) {

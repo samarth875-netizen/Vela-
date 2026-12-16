@@ -206,3 +206,23 @@ test("lambda expressions", () => {
   if (stmt.kind !== "let_decl") return assert.fail("expected let");
   assert.equal(stmt.initializer.kind, "fn_expr");
 });
+
+test("enum declaration and match expression", () => {
+  const { program, diagnostics } = parse(`
+enum Shape {
+  Circle(float);
+  Rect(float, float);
+  Empty;
+}
+fn area(s: Shape) -> float {
+  return match s {
+    Circle(r) => 3.14 * r * r,
+    Rect(w, h) => w * h,
+    Empty => 0.0,
+  };
+}
+`);
+  assert.equal(diagnostics.length, 0, diagnostics.map((d) => d.message).join(", "));
+  assert.equal(program.declarations[0]!.kind, "enum_decl");
+  assert.equal(program.declarations[1]!.kind, "fn_decl");
+});

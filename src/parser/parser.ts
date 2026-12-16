@@ -9,13 +9,17 @@ import type {
   BreakStmt,
   ContinueStmt,
   Decl,
+  EnumDecl,
   Expr,
   FnDecl,
   ForStmt,
   Ident,
   IfStmt,
   LetDecl,
+  MatchArm,
+  MatchExpr,
   Param,
+  Pattern,
   Program,
   ReturnStmt,
   Stmt,
@@ -24,6 +28,7 @@ import type {
   StructFieldInit,
   StructLit,
   TypeExpr,
+  VariantDecl,
   WhileStmt,
 } from "../ast/ast.ts";
 
@@ -92,6 +97,7 @@ class Parser {
     switch (token.kind) {
       case "kw_fn": return this.parseFnDecl();
       case "kw_struct": return this.parseStructDecl();
+      case "kw_enum": return this.parseEnumDecl();
       case "kw_let":
       case "kw_const": return this.parseLetDecl();
       case "eof": return null;
@@ -173,6 +179,49 @@ class Parser {
     }
 
     return { kind: "struct_decl", name, fields, span: mergeSpans(start.span, end) };
+  }
+
+  private parseEnumDecl(): EnumDecl {
+    const start = this.advance(); // 'enum'
+    const name = this.parseIdent("Expected an enum name");
+    const variants: VariantDecl[] = [];
+    let end: Span;
+
+    if (this.check("colon")) {
+      this.advance();
+      this.expect("newline", "Expected a newline after ':'");
+      this.skipNewlines();
+      this.expect("indent", "Expected an indented variant list");
+      for (;;) {
+        this.skipNewlines();
+        if (this.check("dedent") || this.check("eof")) break;
+        variants.push(this.parseVariantDecl());
+      }
+      end = this.expect("dedent", "Expected the end of the variant list").span;
+    } else {
+      this.expect("lbrace", "Expected '{' or ':' after enum name");
+      while (!this.check("rbrace") && !this.check("eof")) {
+        variants.push(this.parseVariantDecl());
+      }
+      end = this.expect("rbrace", "Expected '}' after enum variants").span;
+    }
+
+    return { kind: "enum_decl", name, variants, span: mergeSpans(start.span, end) };
+  }
+
+  private parseVariantDecl(): VariantDecl {
+    const name = this.parseIdent("Expected a variant name");
+    const fields: TypeExpr[] = [];
+    if (this.match("lparen")) {
+      if (!this.check("rparen")) {
+        do {
+          fields.push(this.parseType());
+        } while (this.match("comma"));
+      }
+      this.expect("rparen", "Expected ')' after variant fields");
+    }
+    const end = this.endStatement();
+    return { kind: "variant_decl", name, fields, span: mergeSpans(name.span, end) };
   }
 
   private parseLetDecl(): LetDecl {
@@ -429,6 +478,8 @@ class Parser {
       }
       case "lbracket":
         return this.parseArrayLiteral();
+      case "kw_match":
+        return this.parseMatchExpr();
       case "kw_fn": {
         const start = this.advance();
         this.expect("lparen", "Expected '(' after 'fn'");
@@ -488,6 +539,78 @@ class Parser {
     }
     const close = this.expect("rbrace", "Expected '}' after struct literal");
     return { kind: "struct_lit", typeName, fields, span: mergeSpans(typeName.span, close.span) };
+  }
+
+  // -- match expressions ------------------------------------------------------
+
+  private parseMatchExpr(): MatchExpr {
+    const start = this.advance(); // 'match'
+    const scrutinee = this.parseExpression();
+    const arms: MatchArm[] = [];
+    let end: Span;
+
+    if (this.check("colon")) {
+      this.advance();
+      this.expect("newline", "Expected a newline after ':'");
+      this.skipNewlines();
+      this.expect("indent", "Expected an indented arm list");
+      for (;;) {
+        this.skipNewlines();
+        if (this.check("dedent") || this.check("eof")) break;
+        arms.push(this.parseMatchArm());
+      }
+      end = this.expect("dedent", "Expected the end of the arm list").span;
+    } else {
+      this.expect("lbrace", "Expected '{' or ':' after match value");
+      this.skipNewlines();
+      while (!this.check("rbrace") && !this.check("eof")) {
+        arms.push(this.parseMatchArm());
+        this.skipNewlines();
+      }
+      end = this.expect("rbrace", "Expected '}' after match arms").span;
+    }
+
+    return { kind: "match_expr", scrutinee, arms, span: mergeSpans(start.span, end) };
+  }
+
+  private parseMatchArm(): MatchArm {
+    const pattern = this.parsePattern();
+    this.expect("fat_arrow", "Expected '=>' after pattern");
+    const body = this.parseExpression();
+    if (this.check("comma")) this.advance();
+    return { pattern, body, span: mergeSpans(pattern.span, body.span) };
+  }
+
+  private parsePattern(): Pattern {
+    const token = this.peek();
+    if (token.kind === "ident") {
+      this.advance();
+      const name: Ident = { kind: "ident", name: token.lexeme, span: token.span };
+      if (this.match("lparen")) {
+        const args: Pattern[] = [];
+        if (!this.check("rparen")) {
+          do {
+            args.push(this.parsePattern());
+          } while (this.match("comma"));
+        }
+        const close = this.expect("rparen", "Expected ')' after pattern arguments");
+        return { kind: "variant_pattern", name, args, span: mergeSpans(name.span, close.span) };
+      }
+      return { kind: "ident_pattern", name, span: token.span };
+    }
+    if (
+      token.kind === "int_lit" ||
+      token.kind === "float_lit" ||
+      token.kind === "string_lit" ||
+      token.kind === "kw_true" ||
+      token.kind === "kw_false" ||
+      token.kind === "minus"
+    ) {
+      const literal = this.parseUnary();
+      return { kind: "literal_pattern", literal, span: literal.span };
+    }
+    this.error(token, "Expected a pattern");
+    return { kind: "wildcard_pattern", span: token.span };
   }
 
   // -- types ---------------------------------------------------------------

@@ -255,6 +255,9 @@ class Lexer {
         if (this.peek() === "=") {
           this.pos += 1;
           this.push("eq", start);
+        } else if (this.peek() === ">") {
+          this.pos += 1;
+          this.push("fat_arrow", start);
         } else {
           this.push("assign", start);
         }

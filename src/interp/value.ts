@@ -13,7 +13,9 @@ export type Value =
   | StructValue
   | FunctionValue
   | VmFunctionValue
-  | BuiltinValue;
+  | BuiltinValue
+  | EnumValue
+  | VariantCtorValue;
 
 export interface IntValue {
   readonly kind: "int";
@@ -77,6 +79,22 @@ export interface BuiltinValue {
   readonly name: string;
 }
 
+/** A constructed tagged-union value, e.g. `Circle(1.5)`. */
+export interface EnumValue {
+  readonly kind: "enum";
+  readonly enumName: string;
+  readonly variant: string;
+  readonly fields: readonly Value[];
+}
+
+/** A variant constructor that has fields, e.g. `Circle` before it is called. */
+export interface VariantCtorValue {
+  readonly kind: "variant_ctor";
+  readonly enumName: string;
+  readonly variant: string;
+  readonly arity: number;
+}
+
 export const UNIT: UnitValue = { kind: "unit" };
 
 export function intVal(value: number): IntValue {
@@ -119,6 +137,8 @@ export function typeNameOf(value: Value): string {
     case "fn":
     case "vm_fn": return "function";
     case "builtin": return "builtin function";
+    case "enum": return value.enumName;
+    case "variant_ctor": return "variant constructor";
   }
 }
 
@@ -145,6 +165,12 @@ export function showValue(value: Value): string {
       return `<fn ${value.name}>`;
     case "builtin":
       return `<builtin ${value.name}>`;
+    case "enum":
+      return value.fields.length === 0
+        ? value.variant
+        : `${value.variant}(${value.fields.map(showValue).join(", ")})`;
+    case "variant_ctor":
+      return `<variant ${value.variant}>`;
   }
 }
 
@@ -173,9 +199,16 @@ export function valuesEqual(a: Value, b: Value): boolean {
       }
       return true;
     }
+    case "enum": {
+      const other = b as EnumValue;
+      if (a.enumName !== other.enumName || a.variant !== other.variant) return false;
+      if (a.fields.length !== other.fields.length) return false;
+      return a.fields.every((field, i) => valuesEqual(field, other.fields[i]!));
+    }
     case "fn":
     case "vm_fn":
     case "builtin":
+    case "variant_ctor":
       return a === b;
   }
 }

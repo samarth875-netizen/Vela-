@@ -4,6 +4,7 @@ import type {
   Block,
   Expr,
   LetDecl,
+  Pattern,
   Program,
   Stmt,
   StructLit,
@@ -22,6 +23,7 @@ import {
   stringVal,
   structVal,
   typeNameOf,
+  valuesEqual,
 } from "./value.ts";
 import { VelaRuntimeError } from "../runtime/errors.ts";
 import { applyBinary, applyUnary } from "../runtime/ops.ts";
@@ -63,6 +65,16 @@ class Interpreter {
     this.defineGlobal("len", { kind: "builtin", name: "len" }, { start: 0, end: 0 });
     this.defineGlobal("str", { kind: "builtin", name: "str" }, { start: 0, end: 0 });
     this.defineGlobal("abs", { kind: "builtin", name: "abs" }, { start: 0, end: 0 });
+    for (const decl of program.declarations) {
+      if (decl.kind !== "enum_decl") continue;
+      for (const variant of decl.variants) {
+        const value: Value =
+          variant.fields.length === 0
+            ? { kind: "enum", enumName: decl.name.name, variant: variant.name.name, fields: [] }
+            : { kind: "variant_ctor", enumName: decl.name.name, variant: variant.name.name, arity: variant.fields.length };
+        this.defineGlobal(variant.name.name, value, variant.name.span);
+      }
+    }
     for (const decl of program.declarations) {
       if (decl.kind === "fn_decl") {
         this.defineGlobal(
@@ -194,6 +206,26 @@ class Interpreter {
     }
   }
 
+  private matchPattern(pattern: Pattern, value: Value, bindings: Map<string, Value>): boolean {
+    switch (pattern.kind) {
+      case "wildcard_pattern":
+        return true;
+      case "literal_pattern":
+        return valuesEqual(value, this.eval(pattern.literal, new Env()));
+      case "ident_pattern": {
+        if (value.kind === "enum" && value.variant === pattern.name.name) return true;
+        if (pattern.name.name === "_") return true;
+        bindings.set(pattern.name.name, value);
+        return true;
+      }
+      case "variant_pattern": {
+        if (value.kind !== "enum" || value.variant !== pattern.name.name) return false;
+        if (value.fields.length !== pattern.args.length) return false;
+        return pattern.args.every((arg, i) => this.matchPattern(arg, value.fields[i]!, bindings));
+      }
+    }
+  }
+
   private eval(expr: Expr, env: Env): Value {
     switch (expr.kind) {
       case "int_lit":
@@ -257,6 +289,18 @@ class Interpreter {
         return this.evalStructLit(expr, env);
       case "assign":
         return this.evalAssign(expr, env);
+      case "match_expr": {
+        const scrutinee = this.eval(expr.scrutinee, env);
+        for (const arm of expr.arms) {
+          const bindings = new Map<string, Value>();
+          if (this.matchPattern(arm.pattern, scrutinee, bindings)) {
+            const armEnv = new Env(env);
+            for (const [name, value] of bindings) armEnv.define(name, value, false);
+            return this.eval(arm.body, armEnv);
+          }
+        }
+        throw new VelaRuntimeError("no match arm matched", expr.span);
+      }
       case "fn_expr":
         return { kind: "fn", name: "<lambda>", params: expr.params, body: expr.body, closure: env };
       case "error_expr":
@@ -334,6 +378,15 @@ class Interpreter {
 
   private call(callee: Value, args: Value[], span: Span): Value {
     if (callee.kind === "builtin") return callBuiltin(callee.name, args, span, this.output);
+    if (callee.kind === "variant_ctor") {
+      if (args.length !== callee.arity) {
+        throw new VelaRuntimeError(
+          `variant '${callee.variant}' expects ${callee.arity} field(s), got ${args.length}`,
+          span,
+        );
+      }
+      return { kind: "enum", enumName: callee.enumName, variant: callee.variant, fields: args };
+    }
     if (callee.kind !== "fn") {
       throw new VelaRuntimeError(`cannot call a value of type ${typeNameOf(callee)}`, span);
     }
