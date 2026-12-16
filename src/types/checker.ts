@@ -40,6 +40,23 @@ export function check(program: Program): CheckResult {
   return new Checker().check(program);
 }
 
+export interface CheckerSession {
+  check(program: Program): CheckResult;
+  /** Drops global bindings so the REPL can rebind them. */
+  forget(names: readonly string[]): void;
+}
+
+/** A checker that keeps its declarations across calls (used by the REPL). */
+export function createCheckerSession(): CheckerSession {
+  const checker = new Checker();
+  return {
+    check: (program) => checker.check(program),
+    forget: (names) => {
+      for (const name of names) checker.forget(name);
+    },
+  };
+}
+
 interface TypeScheme {
   readonly ids: readonly number[];
   readonly type: Type;
@@ -85,6 +102,11 @@ class TypeEnv {
     return undefined;
   }
 
+  /** Removes a name from this scope (used by REPL sessions to allow rebinding). */
+  remove(name: string): void {
+    this.bindings.delete(name);
+  }
+
   /** Overrides a name in this scope for the rest of the block (flow narrowing). */
   refine(name: string, type: Type): void {
     const existing = this.lookup(name);
@@ -117,7 +139,7 @@ class Checker {
     this.declareTraitMethods(program);
     this.declareVariantConstructors(program);
     for (const name of BUILTIN_NAMES) {
-      this.globals.define(name, { kind: "builtin", name }, false);
+      if (this.globals.lookup(name) === undefined) this.globals.define(name, { kind: "builtin", name }, false);
     }
     this.declareFunctions(program);
     this.declareImpls(program);
@@ -133,6 +155,11 @@ class Checker {
       if (decl.kind === "test_decl") this.checkBlock(decl.body, this.globals);
     }
     return { diagnostics: this.diagnostics };
+  }
+
+  /** Drops a global binding so a REPL entry can rebind it. */
+  forget(name: string): void {
+    this.globals.remove(name);
   }
 
   // -- declarations -------------------------------------------------------

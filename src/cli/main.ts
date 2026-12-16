@@ -2,10 +2,10 @@ import { createInterface } from "node:readline/promises";
 import { stdin, stdout } from "node:process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { parse } from "../parser/parser.ts";
-import { check } from "../types/checker.ts";
+import { check, createCheckerSession, type CheckerSession } from "../types/checker.ts";
 import { compile } from "../compiler/compiler.ts";
 import { disassemble } from "../compiler/chunk.ts";
-import { runBytecode, runBytecodeTests } from "../vm/vm.ts";
+import { runBytecode, runBytecodeTests, createVmSession, type VmSession } from "../vm/vm.ts";
 import { runProgram } from "../interp/interp.ts";
 import { renderDiagnostic, type Diagnostic } from "../diagnostics.ts";
 import { VelaRuntimeError } from "../runtime/errors.ts";
@@ -300,7 +300,8 @@ function runPkg(args: readonly string[]): void {
 
 async function repl(): Promise<void> {
   const rl = createInterface({ input: stdin, output: stdout });
-  const definitions: string[] = [];
+  const checkerSession = createCheckerSession();
+  const vmSession = createVmSession();
   let buffer: string[] = [];
 
   stdout.write("vela> ");
@@ -316,48 +317,66 @@ async function repl(): Promise<void> {
         stdout.write("...> ");
         continue;
       }
-      for (const diagnostic of parsedEntry.diagnostics) {
-        console.error(renderDiagnostic(entry, diagnostic, "<repl>"));
-      }
       buffer = [];
+      // Not a declaration: echo it as an expression if possible, otherwise
+      // run it as statements inside a function.
+      const trimmed = entry.trim().replace(/;$/, "");
+      const echoSource = `fn __repl() {\nprint(${trimmed});\n}`;
+      const echoed = parse(echoSource);
+      const wrappedSource = echoed.diagnostics.length === 0 ? echoSource : `fn __repl() {\n${entry}\n}`;
+      const wrapped = echoed.diagnostics.length === 0 ? echoed : parse(wrappedSource);
+      if (wrapped.diagnostics.length === 0) {
+        checkerSession.forget(["__repl"]);
+        executeEntry(wrapped.program, wrappedSource, "__repl", checkerSession, vmSession);
+      } else {
+        for (const diagnostic of parsedEntry.diagnostics) {
+          console.error(renderDiagnostic(entry, diagnostic, "<repl>"));
+        }
+      }
       stdout.write("vela> ");
       continue;
     }
     buffer = [];
 
-    const source = [...definitions, entry].join("\n");
-    const { program, diagnostics } = parse(source);
-    if (diagnostics.length > 0) {
-      for (const diagnostic of diagnostics) {
-        console.error(renderDiagnostic(source, diagnostic, "<repl>"));
-      }
-      stdout.write("vela> ");
-      continue;
-    }
-    const checked = check(program);
-    if (checked.diagnostics.length > 0) {
-      for (const diagnostic of checked.diagnostics) {
-        console.error(renderDiagnostic(source, diagnostic, "<repl>"));
-      }
-      stdout.write("vela> ");
-      continue;
-    }
-
-    try {
-      const compiled = compile(optimize(program));
-      for (const outputLine of runBytecode(compiled.main).output) console.log(outputLine);
-    } catch (error) {
-      if (!(error instanceof VelaRuntimeError)) throw error;
-      console.error(`runtime error: ${error.message}`);
-    }
-
-    // Keep declarations (except main) so the next entry can use them.
-    const allDeclarations = parsedEntry.program.declarations.length > 0;
+    checkerSession.forget(topLevelNames(parsedEntry.program));
     const hasMain = parsedEntry.program.declarations.some(
       (decl) => decl.kind === "fn_decl" && decl.name.name === "main",
     );
-    if (allDeclarations && !hasMain) definitions.push(entry);
+    executeEntry(parsedEntry.program, entry, hasMain ? "main" : null, checkerSession, vmSession);
     stdout.write("vela> ");
   }
   rl.close();
+}
+
+/** Checks, compiles and runs one REPL entry against the persistent sessions. */
+function executeEntry(
+  program: Program,
+  source: string,
+  callTarget: string | null,
+  checkerSession: CheckerSession,
+  vmSession: VmSession,
+): void {
+  const checked = checkerSession.check(program);
+  if (checked.diagnostics.length > 0) {
+    for (const diagnostic of checked.diagnostics) {
+      console.error(renderDiagnostic(source, diagnostic, "<repl>"));
+    }
+    return;
+  }
+  const compiled = compile(optimize(program));
+  try {
+    for (const outputLine of vmSession.runEntry(compiled.main, callTarget)) console.log(outputLine);
+  } catch (error) {
+    if (!(error instanceof VelaRuntimeError)) throw error;
+    console.error(`runtime error: ${error.message}`);
+  }
+}
+
+/** Names bound at the top level of an entry, which the REPL may rebind. */
+function topLevelNames(program: Program): string[] {
+  const names: string[] = [];
+  for (const decl of program.declarations) {
+    if (decl.kind === "fn_decl" || decl.kind === "let_decl") names.push(decl.name.name);
+  }
+  return names;
 }

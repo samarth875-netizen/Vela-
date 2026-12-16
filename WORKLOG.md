@@ -41,3 +41,4 @@ configured, and recorded manually here per session.
 | 2026-12-16 | Runtime | 2 | Tail-call elimination in the VM (frame reuse on CALL+RETURN), active-prototype constant fix, tests |
 | 2026-12-16 | Developer experience | 3 | Formatter: comment-preserving token printer, canonical spacing/indentation, `vela fmt --write/--check`, tests |
 | 2026-12-16 | Developer experience | 2 | Docs generator: doc-comment association, Markdown for types/functions, `vela doc --out`, tests |
+| 2026-12-16 | Developer experience | 3 | Persistent REPL: checker and VM sessions, rebinding via `forget`, expression echoing, statement wrapping |

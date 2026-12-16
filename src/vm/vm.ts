@@ -47,6 +47,16 @@ export function runBytecodeTests(main: FunctionPrototype, options: VmOptions = {
   return new VM(options.maxSteps ?? null, options.profile ?? false).runTests(main);
 }
 
+export interface VmSession {
+  runEntry(main: FunctionPrototype, callTarget: string | null): readonly string[];
+}
+
+/** A VM that keeps its globals across chunks (used by the REPL). */
+export function createVmSession(options: VmOptions = {}): VmSession {
+  const vm = new VM(options.maxSteps ?? null, options.profile ?? false);
+  return { runEntry: (main, callTarget) => vm.runEntry(main, callTarget) };
+}
+
 const OPCODE_TO_BINARY: Record<
   "ADD" | "SUB" | "MUL" | "DIV" | "MOD" | "EQ" | "NEQ" | "LT" | "LE" | "GT" | "GE",
   BinaryOp
@@ -125,6 +135,26 @@ class VM {
       gc: { collections: this.collections, collected: this.collected },
       profile: this.profileCounts ?? undefined,
     };
+  }
+
+  /** Runs one chunk, optionally calling a global function by name; returns the new output lines. */
+  runEntry(main: FunctionPrototype, callTarget: string | null): readonly string[] {
+    const before = this.output.length;
+    try {
+      this.execute(main);
+      if (callTarget !== null) {
+        const entry = this.globals.get(callTarget);
+        if (entry !== undefined && entry.kind === "vm_fn") {
+          this.callValue(entry, [], main.chunk.spans[0] ?? { start: 0, end: 0 });
+        }
+      }
+    } catch (error) {
+      if (error instanceof VelaThrown) {
+        throw new VelaRuntimeError(`uncaught error: ${showValue(error.value)}`, error.span);
+      }
+      throw error;
+    }
+    return this.output.slice(before);
   }
 
   runTests(main: FunctionPrototype): TestRun {
