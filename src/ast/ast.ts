@@ -11,12 +11,27 @@ export interface Program extends Node {
 
 // -- declarations ---------------------------------------------------------
 
-export type Decl = FnDecl | StructDecl | LetDecl | EnumDecl | ImplBlock | TraitDecl | TypeAliasDecl;
+export type Decl =
+  | FnDecl
+  | StructDecl
+  | LetDecl
+  | EnumDecl
+  | ImplBlock
+  | TraitDecl
+  | TypeAliasDecl
+  | TestDecl;
 
 export interface TypeAliasDecl extends Node {
   readonly kind: "type_alias";
   readonly name: Ident;
   readonly aliased: TypeExpr;
+}
+
+/** Top-level `test "name" { ... }` block, executed by `vela test`. */
+export interface TestDecl extends Node {
+  readonly kind: "test_decl";
+  readonly name: string;
+  readonly body: Block;
 }
 
 export interface ImplBlock extends Node {

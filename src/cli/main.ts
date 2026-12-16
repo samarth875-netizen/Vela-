@@ -4,7 +4,7 @@ import { parse } from "../parser/parser.ts";
 import { check } from "../types/checker.ts";
 import { compile } from "../compiler/compiler.ts";
 import { disassemble } from "../compiler/chunk.ts";
-import { runBytecode } from "../vm/vm.ts";
+import { runBytecode, runBytecodeTests } from "../vm/vm.ts";
 import { runProgram } from "../interp/interp.ts";
 import { renderDiagnostic, type Diagnostic } from "../diagnostics.ts";
 import { VelaRuntimeError } from "../runtime/errors.ts";
@@ -19,6 +19,7 @@ switch (command) {
   case "run": runFile(args, false); break;
   case "interpret": runFile(args, true); break;
   case "check": checkFile(args); break;
+  case "test": testFile(args); break;
   case "disasm": disasmFile(args); break;
   case "repl": await repl(); break;
   case "fuzz": runFuzz(args); break;
@@ -36,6 +37,7 @@ usage:
   vela run <file>          compile and execute with the VM
   vela interpret <file>    execute with the reference interpreter
   vela check <file>        parse and type-check only
+  vela test <file>         run the in-language test blocks
   vela disasm <file>       print the bytecode
   vela repl                interactive prompt
   vela fuzz [count] [seed]  run the differential fuzzer
@@ -119,6 +121,33 @@ function checkFile(args: readonly string[]): void {
     return;
   }
   console.log(`ok: ${input.loaded.entryPath}`);
+}
+
+function testFile(args: readonly string[]): void {
+  const input = loadInput(args);
+  if (input === null) {
+    process.exitCode = 1;
+    return;
+  }
+  const compiled = compile(optimize(input.program));
+  if (compiled.diagnostics.length > 0) {
+    reportMapped(input.loaded, compiled.diagnostics);
+    process.exitCode = 1;
+    return;
+  }
+  const run = runBytecodeTests(compiled.main);
+  for (const line of run.output) console.log(line);
+  let failed = 0;
+  for (const result of run.results) {
+    if (result.passed) {
+      console.log(`ok   ${result.name}`);
+    } else {
+      failed += 1;
+      console.log(`FAIL ${result.name}: ${result.message ?? "failed"}`);
+    }
+  }
+  console.log(`\n${run.results.length - failed} passed, ${failed} failed`);
+  if (failed > 0) process.exitCode = 1;
 }
 
 function disasmFile(args: readonly string[]): void {

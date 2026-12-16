@@ -23,6 +23,8 @@ function optimizeDecl(decl: Decl): Decl {
       return decl;
     case "type_alias":
       return decl;
+    case "test_decl":
+      return { ...decl, body: optimizeBlock(decl.body) };
     case "impl_block":
       return { ...decl, methods: decl.methods.map((method) => ({ ...method, body: optimizeBlock(method.body) })) };
     case "fn_decl":

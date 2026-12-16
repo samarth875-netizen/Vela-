@@ -12,6 +12,7 @@ import type {
   Program,
   Stmt,
   StructDecl,
+  TestDecl,
 } from "../ast/ast.ts";
 import type { Span } from "../span.ts";
 import { error as diagnostic, type Diagnostic } from "../diagnostics.ts";
@@ -124,6 +125,7 @@ interface Context {
 class Compiler {
   readonly diagnostics: Diagnostic[] = [];
   private readonly contexts: Context[] = [];
+  private testCounter = 0;
 
   compileProgram(program: Program): FunctionPrototype {
     this.contexts.push({
@@ -145,6 +147,7 @@ class Compiler {
         case "impl_block": this.compileImplBlock(declaration); break;
         case "trait_decl": break; // traits are purely static
         case "type_alias": break; // aliases are purely static
+        case "test_decl": this.compileTestDecl(declaration); break;
         case "fn_decl": this.compileFnDecl(declaration); break;
         case "let_decl": this.compileTopLevelLet(declaration); break;
       }
@@ -169,6 +172,13 @@ class Compiler {
       { op: "DEFINE_STRUCT", name: decl.name.name, fields: decl.fields.map((field) => field.name.name) },
       decl.span,
     );
+  }
+
+  private compileTestDecl(decl: TestDecl): void {
+    const globalName = `$test_${this.testCounter++}`;
+    this.compileFunctionPrototype(`test "${decl.name}"`, [], decl.body, decl.span);
+    this.emit({ op: "DEFINE_GLOBAL", name: globalName }, decl.span);
+    this.emit({ op: "REGISTER_TEST", globalName, displayName: decl.name }, decl.span);
   }
 
   private compileEnumDecl(decl: EnumDecl): void {

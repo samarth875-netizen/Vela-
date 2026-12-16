@@ -36,6 +36,7 @@ export type TokenKind =
   | "kw_throw"
   | "kw_try"
   | "kw_catch"
+  | "kw_test"
   // operators
   | "plus"
   | "minus"
@@ -104,6 +105,7 @@ export const KEYWORDS: ReadonlyMap<string, TokenKind> = new Map<string, TokenKin
   ["try", "kw_try"],
   ["catch", "kw_catch"],
   ["except", "kw_catch"],
+  ["test", "kw_test"],
 ]);
 
 /** Human readable name for a token kind, used in parser error messages. */

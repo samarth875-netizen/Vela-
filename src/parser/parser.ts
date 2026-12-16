@@ -33,6 +33,7 @@ import type {
   TryStmt,
   TypeExpr,
   TraitDecl,
+  TestDecl,
   TypeAliasDecl,
   VariantDecl,
   WhileStmt,
@@ -105,6 +106,7 @@ class Parser {
       case "kw_struct": return this.parseStructDecl();
       case "kw_enum": return this.parseEnumDecl();
       case "kw_type": return this.parseTypeAliasDecl();
+      case "kw_test": return this.parseTestDecl();
       case "kw_impl": return this.parseImplBlock();
       case "kw_trait": return this.parseTraitDecl();
       case "kw_let":
@@ -208,6 +210,19 @@ class Parser {
     const aliased = this.parseType();
     const end = this.endStatement();
     return { kind: "type_alias", name, aliased, span: mergeSpans(start.span, end) };
+  }
+
+  private parseTestDecl(): TestDecl {
+    const start = this.advance(); // 'test'
+    let name = "<test>";
+    if (this.check("string_lit")) {
+      const token = this.advance();
+      name = String(token.value ?? name);
+    } else {
+      this.error(this.peek(), "Expected a test name string");
+    }
+    const body = this.parseBlock();
+    return { kind: "test_decl", name, body, span: mergeSpans(start.span, body.span) };
   }
 
   private parseEnumDecl(): EnumDecl {

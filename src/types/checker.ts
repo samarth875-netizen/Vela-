@@ -129,6 +129,9 @@ class Checker {
       if (decl.kind === "fn_decl") this.checkFn(decl);
     }
     this.checkImpls(program);
+    for (const decl of program.declarations) {
+      if (decl.kind === "test_decl") this.checkBlock(decl.body, this.globals);
+    }
     return { diagnostics: this.diagnostics };
   }
 
@@ -924,6 +927,13 @@ class Checker {
     }
 
     switch (name) {
+      case "assert": {
+        if (expr.args.length < 1 || expr.args.length > 2) {
+          this.error("T0004", `expected 1 or 2 argument(s), got ${expr.args.length}`, expr.span);
+        }
+        this.expectType(argTypes[0], BOOL, expr.args[0]?.span ?? expr.span);
+        return UNIT_TYPE;
+      }
       case "upper":
       case "lower":
       case "trim":

@@ -27,6 +27,7 @@ import {
   valuesEqual,
 } from "./value.ts";
 import { VelaRuntimeError, VelaThrown, MAX_CALL_DEPTH } from "../runtime/errors.ts";
+import type { TestResult, TestRun } from "../runtime/testing.ts";
 import { applyBinary, applyUnary } from "../runtime/ops.ts";
 import { callBuiltin, BUILTIN_NAMES } from "../runtime/builtins.ts";
 
@@ -44,6 +45,11 @@ export interface RunOptions {
 /** Executes a parsed program and returns captured stdout lines. */
 export function runProgram(program: Program, options: RunOptions = {}): RunResult {
   return new Interpreter(options.maxSteps ?? null).run(program);
+}
+
+/** Executes only the `test` blocks of a program, after running declarations. */
+export function runProgramTests(program: Program, options: RunOptions = {}): TestRun {
+  return new Interpreter(options.maxSteps ?? null).runTests(program);
 }
 
 class ReturnSignal {
@@ -71,7 +77,7 @@ class Interpreter {
     this.maxSteps = maxSteps;
   }
 
-  run(program: Program): RunResult {
+  run(program: Program, callMain = true): RunResult {
     for (const decl of program.declarations) {
       if (decl.kind === "struct_decl") this.declareStruct(decl.name.name, decl.fields);
     }
@@ -117,7 +123,7 @@ class Interpreter {
       if (decl.kind === "let_decl") this.execLet(decl, this.globals);
     }
     const main = this.globals.lookup("main");
-    if (main !== undefined && main.kind === "fn") {
+    if (callMain && main !== undefined && main.kind === "fn") {
       try {
         this.call(main, [], program.span);
       } catch (signal) {
@@ -243,6 +249,27 @@ class Interpreter {
   }
 
   // -- expressions --------------------------------------------------------
+
+  runTests(program: Program): TestRun {
+    this.run(program, false);
+    const results: TestResult[] = [];
+    for (const decl of program.declarations) {
+      if (decl.kind !== "test_decl") continue;
+      try {
+        this.execBlock(decl.body, new Env(this.globals));
+        results.push({ name: decl.name, passed: true });
+      } catch (error) {
+        if (error instanceof VelaRuntimeError) {
+          results.push({ name: decl.name, passed: false, message: error.message });
+        } else if (error instanceof VelaThrown) {
+          results.push({ name: decl.name, passed: false, message: `uncaught error: ${showValue(error.value)}` });
+        } else {
+          throw error;
+        }
+      }
+    }
+    return { results, output: this.output };
+  }
 
   private runLoopBody(body: Block, loopEnv: Env): "break" | "continue" | null {
     try {

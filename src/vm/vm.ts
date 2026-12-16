@@ -19,6 +19,8 @@ import {
   type VmFunctionValue,
 } from "../interp/value.ts";
 
+import type { TestResult, TestRun } from "../runtime/testing.ts";
+
 export interface VmRunResult {
   readonly output: readonly string[];
   readonly gc: {
@@ -34,6 +36,11 @@ export interface VmOptions {
 
 export function runBytecode(main: FunctionPrototype, options: VmOptions = {}): VmRunResult {
   return new VM(options.maxSteps ?? null).run(main);
+}
+
+/** Executes only the registered `test` blocks, after the main chunk. */
+export function runBytecodeTests(main: FunctionPrototype, options: VmOptions = {}): TestRun {
+  return new VM(options.maxSteps ?? null).runTests(main);
 }
 
 const OPCODE_TO_BINARY: Record<
@@ -76,6 +83,7 @@ class VM {
   private readonly globals = new Map<string, Value>();
   private readonly structs = new Map<string, readonly string[]>();
   private readonly methods = new Map<string, Map<string, Value>>();
+  private readonly tests: { globalName: string; displayName: string }[] = [];
   private readonly output: string[] = [];
   private readonly frames: Frame[] = [];
   private readonly heap = new Set<HeapObject>();
@@ -107,6 +115,27 @@ class VM {
       throw error;
     }
     return { output: this.output, gc: { collections: this.collections, collected: this.collected } };
+  }
+
+  runTests(main: FunctionPrototype): TestRun {
+    const results: TestResult[] = [];
+    this.execute(main);
+    for (const test of this.tests) {
+      const fn = this.globals.get(test.globalName);
+      try {
+        if (fn !== undefined) this.callValue(fn, [], main.chunk.spans[0] ?? { start: 0, end: 0 });
+        results.push({ name: test.displayName, passed: true });
+      } catch (error) {
+        if (error instanceof VelaRuntimeError) {
+          results.push({ name: test.displayName, passed: false, message: error.message });
+        } else if (error instanceof VelaThrown) {
+          results.push({ name: test.displayName, passed: false, message: `uncaught error: ${showValue(error.value)}` });
+        } else {
+          throw error;
+        }
+      }
+    }
+    return { results, output: this.output };
   }
 
   // -- execution loop -----------------------------------------------------
@@ -421,6 +450,10 @@ class VM {
           const table = this.methods.get(instruction.typeName) ?? new Map<string, Value>();
           this.methods.set(instruction.typeName, table);
           table.set(instruction.methodName, method);
+          break;
+        }
+        case "REGISTER_TEST": {
+          this.tests.push({ globalName: instruction.globalName, displayName: instruction.displayName });
           break;
         }
         case "TEST_VARIANT": {

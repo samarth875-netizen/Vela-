@@ -48,6 +48,7 @@ export type Instruction =
   | { op: "BUILD_STRUCT"; name: string; fields: readonly string[] }
   | { op: "DEFINE_VARIANT"; enumName: string; variant: string; arity: number }
   | { op: "REGISTER_METHOD"; typeName: string; methodName: string; globalName: string }
+  | { op: "REGISTER_TEST"; globalName: string; displayName: string }
   | { op: "TEST_VARIANT"; name: string }
   | { op: "GET_VARIANT_FIELD"; index: number }
   | { op: "MATCH_FAIL" }
@@ -121,6 +122,7 @@ function formatInstruction(instruction: Instruction): string {
     case "BUILD_STRUCT": return `BUILD_STRUCT ${instruction.name} { ${instruction.fields.join(", ")} }`;
     case "DEFINE_VARIANT": return `DEFINE_VARIANT ${instruction.variant} (${instruction.arity})`;
     case "REGISTER_METHOD": return `REGISTER_METHOD ${instruction.typeName}.${instruction.methodName} = ${instruction.globalName}`;
+    case "REGISTER_TEST": return `REGISTER_TEST "${instruction.displayName}" = ${instruction.globalName}`;
     case "TEST_VARIANT": return `TEST_VARIANT ${instruction.name}`;
     case "GET_VARIANT_FIELD": return `GET_VARIANT_FIELD ${instruction.index}`;
     case "CLOSURE": {

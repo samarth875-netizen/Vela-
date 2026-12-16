@@ -18,6 +18,7 @@ export const BUILTIN_NAMES: readonly string[] = [
   "len",
   "str",
   "abs",
+  "assert",
   "upper",
   "lower",
   "trim",
@@ -66,6 +67,16 @@ export function callBuiltin(name: string, args: Value[], span: Span, output: str
       if (arg.kind === "int") return intVal(Math.abs(arg.value));
       if (arg.kind === "float") return floatVal(Math.abs(arg.value));
       throw new VelaRuntimeError(`abs expects a number, got ${typeNameOf(arg)}`, span);
+    }
+    case "assert": {
+      const condition = args[0];
+      if (condition === undefined || condition.kind !== "bool") {
+        throw new VelaRuntimeError("assert expects a bool", span);
+      }
+      if (!condition.value) {
+        throw new VelaRuntimeError(args[1] === undefined ? "assertion failed" : showValue(args[1]), span);
+      }
+      return UNIT;
     }
     case "upper":
       return stringVal(expectString(args, 0, span).toUpperCase());
