@@ -1,0 +1,14 @@
+fn main() {
+  seedRandom(7);
+  let secret = floor(random() * 100.0) + 1;
+  let attempts = 0;
+  print("Guess the number (1-100). Empty input quits.");
+
+  while true {
+    let guess = readInt();
+    if guess == nil { print("bye"); break; }
+    attempts = attempts + 1;
+    if guess == secret { print("correct in ${attempts} attempt(s)!"); break; }
+    if guess < secret { print("higher"); } else { print("lower"); }
+  }
+}

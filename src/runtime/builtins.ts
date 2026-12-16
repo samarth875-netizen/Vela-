@@ -1,3 +1,4 @@
+import { readSync } from "node:fs";
 import type { Span } from "../span.ts";
 import { VelaRuntimeError } from "./errors.ts";
 import { MAX_ARRAY_LENGTH, MAX_STRING_LENGTH } from "./ops.ts";
@@ -36,10 +37,44 @@ export const BUILTIN_NAMES: readonly string[] = [
   "max",
   "random",
   "seedRandom",
+  "readLine",
+  "readInt",
 ];
 
 /** Deterministic RNG state for `random`, set by `seedRandom`. */
 let randomState = 42;
+
+/** Buffered stdin bytes for `readLine` / `readInt`. */
+const stdinBuffer: number[] = [];
+let stdinEof = false;
+
+/** Blocking read of one line from stdin; null at end of input. */
+function readStdinLine(): string | null {
+  for (;;) {
+    const newlineIndex = stdinBuffer.indexOf(10);
+    if (newlineIndex !== -1) {
+      const bytes = stdinBuffer.splice(0, newlineIndex + 1);
+      return Buffer.from(bytes.slice(0, -1)).toString("utf8").replace(/\r$/, "");
+    }
+    if (stdinEof) {
+      if (stdinBuffer.length === 0) return null;
+      return Buffer.from(stdinBuffer.splice(0)).toString("utf8").replace(/\r$/, "");
+    }
+    const chunk = Buffer.alloc(256);
+    let bytesRead = 0;
+    try {
+      bytesRead = readSync(0, chunk, 0, chunk.length, null);
+    } catch {
+      stdinEof = true;
+      continue;
+    }
+    if (bytesRead === 0) {
+      stdinEof = true;
+      continue;
+    }
+    for (let i = 0; i < bytesRead; i++) stdinBuffer.push(chunk[i]!);
+  }
+}
 
 /**
  * Standard library functions shared by the interpreter and the VM.
@@ -149,6 +184,16 @@ export function callBuiltin(name: string, args: Value[], span: Span, output: str
     case "seedRandom": {
       randomState = expectInt(args, 0, span) >>> 0;
       return UNIT;
+    }
+    case "readLine": {
+      const line = readStdinLine();
+      return line === null ? { kind: "nil" } : stringVal(line);
+    }
+    case "readInt": {
+      const line = readStdinLine();
+      if (line === null) return { kind: "nil" };
+      const parsed = Number.parseInt(line.trim(), 10);
+      return Number.isNaN(parsed) ? { kind: "nil" } : intVal(parsed);
     }
     default:
       throw new VelaRuntimeError(`unknown builtin '${name}'`, span);

@@ -1,0 +1,33 @@
+/// Sums an array of ints.
+fn sum(xs: [int]) -> int {
+  let total = 0;
+  for x in xs {
+    total = total + x;
+  }
+  return total;
+}
+
+/// True when `needle` is in `xs`.
+fn contains(xs: [int], needle: int) -> bool {
+  for x in xs {
+    if x == needle { return true; }
+  }
+  return false;
+}
+
+/// First element, or nil for an empty array.
+fn first(xs: [int]) -> int? {
+  if len(xs) == 0 { return nil; }
+  return xs[0];
+}
+
+/// Reverses an array.
+fn reversed(xs: [int]) -> [int] {
+  let result: [int] = [];
+  let i = len(xs) - 1;
+  while i >= 0 {
+    push(result, xs[i]);
+    i = i - 1;
+  }
+  return result;
+}

@@ -991,6 +991,18 @@ class Checker {
       case "seedRandom":
         this.requireArgs(1, expr);
         return UNIT_TYPE;
+      case "readLine":
+        this.requireArgs(0, expr);
+        return { kind: "optional", inner: STRING };
+      case "readInt":
+        this.requireArgs(0, expr);
+        return { kind: "optional", inner: INT };
+      case "readLine":
+        this.requireArgs(0, expr);
+        return { kind: "optional", inner: STRING };
+      case "readInt":
+        this.requireArgs(0, expr);
+        return { kind: "optional", inner: INT };
       default:
         return UNIT_TYPE;
     }
@@ -1212,6 +1224,8 @@ class Checker {
     switch (stmt.kind) {
       case "return_stmt":
       case "throw_stmt":
+      case "break_stmt":
+      case "continue_stmt":
         return true;
       case "block":
         return this.blockExits(stmt);
