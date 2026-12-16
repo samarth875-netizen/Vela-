@@ -1,0 +1,7 @@
+import math;
+
+fn main() {
+  print(clamp(12, 0, 10));
+  print(isEven(7));
+  print(isEven(10));
+}

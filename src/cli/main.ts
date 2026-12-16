@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline/promises";
 import { stdin, stdout } from "node:process";
 import { parse } from "../parser/parser.ts";
@@ -11,6 +10,7 @@ import { renderDiagnostic, type Diagnostic } from "../diagnostics.ts";
 import { VelaRuntimeError } from "../runtime/errors.ts";
 import { fuzz } from "../fuzz/harness.ts";
 import { optimize } from "../optimizer/optimizer.ts";
+import { loadProgram, mapDiagnostic, type LoadedProgram } from "../loader/loader.ts";
 import type { Program } from "../ast/ast.ts";
 
 const [command, ...args] = process.argv.slice(2);
@@ -38,113 +38,98 @@ usage:
   vela check <file>        parse and type-check only
   vela disasm <file>       print the bytecode
   vela repl                interactive prompt
-  vela fuzz [count] [seed]  run the differential fuzzer`);
+  vela fuzz [count] [seed]  run the differential fuzzer
+
+imports:
+  import "utils.vela";     inline a file relative to the current one
+  import math;             inline math.vela next to the file (or in lib/)`);
 }
 
-interface SourceFile {
-  readonly path: string;
-  readonly source: string;
+interface LoadedInput {
+  readonly loaded: LoadedProgram;
+  readonly program: Program;
 }
 
-function readSource(args: readonly string[]): SourceFile | null {
+function loadInput(args: readonly string[]): LoadedInput | null {
   const path = args[0];
   if (path === undefined) {
     console.error("error: missing file path");
     return null;
   }
-  try {
-    return { path, source: readFileSync(path, "utf8") };
-  } catch {
-    console.error(`error: cannot read '${path}'`);
+  const loaded = loadProgram(path);
+  if (loaded.diagnostics.length > 0) {
+    reportMapped(loaded, loaded.diagnostics);
     return null;
   }
-}
-
-function reportDiagnostics(source: string, path: string, diagnostics: readonly Diagnostic[]): void {
-  for (const diagnostic of diagnostics) console.error(renderDiagnostic(source, diagnostic, path));
-}
-
-function prepare(input: SourceFile): Program | null {
-  const { program, diagnostics } = parse(input.source);
+  const { program, diagnostics } = parse(loaded.source);
   if (diagnostics.length > 0) {
-    reportDiagnostics(input.source, input.path, diagnostics);
+    reportMapped(loaded, diagnostics);
     return null;
   }
   const checked = check(program);
   if (checked.diagnostics.length > 0) {
-    reportDiagnostics(input.source, input.path, checked.diagnostics);
+    reportMapped(loaded, checked.diagnostics);
     return null;
   }
-  return program;
+  return { loaded, program };
+}
+
+function reportMapped(loaded: LoadedProgram, diagnostics: readonly Diagnostic[]): void {
+  for (const diagnostic of diagnostics) {
+    const mapped = mapDiagnostic(loaded, diagnostic);
+    console.error(renderDiagnostic(mapped.source, mapped.diagnostic, mapped.path));
+  }
 }
 
 function runFile(args: readonly string[], useInterpreter: boolean): void {
-  const input = readSource(args);
+  const input = loadInput(args);
   if (input === null) {
-    process.exitCode = 1;
-    return;
-  }
-  const program = prepare(input);
-  if (program === null) {
     process.exitCode = 1;
     return;
   }
   try {
     if (useInterpreter) {
-      for (const line of runProgram(program).output) console.log(line);
+      for (const line of runProgram(input.program).output) console.log(line);
       return;
     }
-    const compiled = compile(optimize(program));
+    const compiled = compile(optimize(input.program));
     if (compiled.diagnostics.length > 0) {
-      reportDiagnostics(input.source, input.path, compiled.diagnostics);
+      reportMapped(input.loaded, compiled.diagnostics);
       process.exitCode = 1;
       return;
     }
     for (const line of runBytecode(compiled.main).output) console.log(line);
   } catch (error) {
-    if (error instanceof VelaRuntimeError) {
-      console.error(
-        renderDiagnostic(
-          input.source,
-          { severity: "error", code: "R0001", message: error.message, span: error.span },
-          input.path,
-        ),
-      );
-      process.exitCode = 1;
-      return;
-    }
-    throw error;
+    if (!(error instanceof VelaRuntimeError)) throw error;
+    const mapped = mapDiagnostic(input.loaded, {
+      severity: "error",
+      code: "R0001",
+      message: error.message,
+      span: error.span,
+    });
+    console.error(renderDiagnostic(mapped.source, mapped.diagnostic, mapped.path));
+    process.exitCode = 1;
   }
 }
 
 function checkFile(args: readonly string[]): void {
-  const input = readSource(args);
+  const input = loadInput(args);
   if (input === null) {
     process.exitCode = 1;
     return;
   }
-  if (prepare(input) === null) {
-    process.exitCode = 1;
-    return;
-  }
-  console.log(`ok: ${input.path}`);
+  console.log(`ok: ${input.loaded.entryPath}`);
 }
 
 function disasmFile(args: readonly string[]): void {
-  const input = readSource(args);
+  const input = loadInput(args);
   if (input === null) {
     process.exitCode = 1;
     return;
   }
-  const { program, diagnostics } = parse(input.source);
-  if (diagnostics.length > 0) {
-    reportDiagnostics(input.source, input.path, diagnostics);
-    process.exitCode = 1;
-    return;
-  }
-  const compiled = compile(optimize(program));
+  const compiled = compile(optimize(input.program));
   if (compiled.diagnostics.length > 0) {
-    reportDiagnostics(input.source, input.path, compiled.diagnostics);
+    reportMapped(input.loaded, compiled.diagnostics);
     process.exitCode = 1;
     return;
   }
@@ -186,7 +171,9 @@ async function repl(): Promise<void> {
         stdout.write("...> ");
         continue;
       }
-      reportDiagnostics(entry, "<repl>", parsedEntry.diagnostics);
+      for (const diagnostic of parsedEntry.diagnostics) {
+        console.error(renderDiagnostic(entry, diagnostic, "<repl>"));
+      }
       buffer = [];
       stdout.write("vela> ");
       continue;
@@ -194,22 +181,37 @@ async function repl(): Promise<void> {
     buffer = [];
 
     const source = [...definitions, entry].join("\n");
-    const program = prepare({ path: "<repl>", source });
-    if (program !== null) {
-      try {
-        const compiled = compile(optimize(program));
-        for (const outputLine of runBytecode(compiled.main).output) console.log(outputLine);
-      } catch (error) {
-        if (!(error instanceof VelaRuntimeError)) throw error;
-        console.error(`runtime error: ${error.message}`);
+    const { program, diagnostics } = parse(source);
+    if (diagnostics.length > 0) {
+      for (const diagnostic of diagnostics) {
+        console.error(renderDiagnostic(source, diagnostic, "<repl>"));
       }
-      // Keep declarations (except main) so the next entry can use them.
-      const allDeclarations = parsedEntry.program.declarations.length > 0;
-      const hasMain = parsedEntry.program.declarations.some(
-        (decl) => decl.kind === "fn_decl" && decl.name.name === "main",
-      );
-      if (allDeclarations && !hasMain) definitions.push(entry);
+      stdout.write("vela> ");
+      continue;
     }
+    const checked = check(program);
+    if (checked.diagnostics.length > 0) {
+      for (const diagnostic of checked.diagnostics) {
+        console.error(renderDiagnostic(source, diagnostic, "<repl>"));
+      }
+      stdout.write("vela> ");
+      continue;
+    }
+
+    try {
+      const compiled = compile(optimize(program));
+      for (const outputLine of runBytecode(compiled.main).output) console.log(outputLine);
+    } catch (error) {
+      if (!(error instanceof VelaRuntimeError)) throw error;
+      console.error(`runtime error: ${error.message}`);
+    }
+
+    // Keep declarations (except main) so the next entry can use them.
+    const allDeclarations = parsedEntry.program.declarations.length > 0;
+    const hasMain = parsedEntry.program.declarations.some(
+      (decl) => decl.kind === "fn_decl" && decl.name.name === "main",
+    );
+    if (allDeclarations && !hasMain) definitions.push(entry);
     stdout.write("vela> ");
   }
   rl.close();

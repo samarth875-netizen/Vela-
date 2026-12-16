@@ -1,0 +1,9 @@
+fn clamp(x: int, low: int, high: int) -> int {
+  if x < low { return low; }
+  if x > high { return high; }
+  return x;
+}
+
+fn isEven(n: int) -> bool {
+  return n % 2 == 0;
+}
