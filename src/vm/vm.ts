@@ -62,6 +62,7 @@ class VM {
   private readonly stack: Value[] = [];
   private readonly globals = new Map<string, Value>();
   private readonly structs = new Map<string, readonly string[]>();
+  private readonly methods = new Map<string, Map<string, Value>>();
   private readonly output: string[] = [];
   private readonly frames: Frame[] = [];
   private readonly heap = new Set<HeapObject>();
@@ -187,15 +188,26 @@ class VM {
           break;
         case "GET_FIELD": {
           const object = this.pop(span);
-          if (object.kind !== "struct") {
-            throw new VelaRuntimeError(`cannot access field on ${typeNameOf(object)}`, span);
+          if (object.kind === "struct") {
+            const field = object.fields.get(instruction.name);
+            if (field !== undefined) {
+              this.stack.push(field);
+              break;
+            }
           }
-          const field = object.fields.get(instruction.name);
-          if (field === undefined) {
-            throw new VelaRuntimeError(`struct '${object.typeName}' has no field '${instruction.name}'`, span);
+          if (object.kind === "struct" || object.kind === "enum") {
+            const typeName = object.kind === "struct" ? object.typeName : object.enumName;
+            const method = this.methods.get(typeName)?.get(instruction.name);
+            if (method !== undefined) {
+              this.stack.push({ kind: "bound_method", function: method, receiver: object });
+              break;
+            }
+            throw new VelaRuntimeError(
+              `${object.kind === "struct" ? "struct" : "enum"} '${typeName}' has no field or method '${instruction.name}'`,
+              span,
+            );
           }
-          this.stack.push(field);
-          break;
+          throw new VelaRuntimeError(`cannot access field on ${typeNameOf(object)}`, span);
         }
         case "SET_FIELD": {
           const value = this.pop(span);
@@ -344,6 +356,14 @@ class VM {
           this.globals.set(instruction.variant, value);
           break;
         }
+        case "REGISTER_METHOD": {
+          const method = this.globals.get(instruction.globalName);
+          if (method === undefined) throw new VelaRuntimeError("internal error: missing method", span);
+          const table = this.methods.get(instruction.typeName) ?? new Map<string, Value>();
+          this.methods.set(instruction.typeName, table);
+          table.set(instruction.methodName, method);
+          break;
+        }
         case "TEST_VARIANT": {
           const value = this.pop(span);
           this.stack.push(boolVal(value.kind === "enum" && value.variant === instruction.name));
@@ -397,6 +417,9 @@ class VM {
   // -- calls ----------------------------------------------------------------
 
   private callValue(callee: Value, args: Value[], span: Span): Value {
+    if (callee.kind === "bound_method") {
+      return this.callValue(callee.function, [callee.receiver, ...args], span);
+    }
     if (callee.kind === "builtin") return callBuiltin(callee.name, args, span, this.output);
     if (callee.kind === "variant_ctor") {
       if (args.length !== callee.arity) {
@@ -464,6 +487,10 @@ class VM {
         if (marked.has(value)) return;
         marked.add(value);
         for (const cell of value.upvalues) this.markCell(cell, marked);
+        return;
+      case "bound_method":
+        this.markValue(value.function, marked);
+        this.markValue(value.receiver, marked);
         return;
       default:
         return;

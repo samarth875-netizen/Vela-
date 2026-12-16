@@ -5,6 +5,7 @@ import type {
   Expr,
   FnDecl,
   ForStmt,
+  ImplBlock,
   LetDecl,
   Param,
   Pattern,
@@ -136,6 +137,7 @@ class Compiler {
       switch (declaration.kind) {
         case "struct_decl": this.compileStructDecl(declaration); break;
         case "enum_decl": this.compileEnumDecl(declaration); break;
+        case "impl_block": this.compileImplBlock(declaration); break;
         case "fn_decl": this.compileFnDecl(declaration); break;
         case "let_decl": this.compileTopLevelLet(declaration); break;
       }
@@ -167,6 +169,23 @@ class Compiler {
       this.emit(
         { op: "DEFINE_VARIANT", enumName: decl.name.name, variant: variant.name.name, arity: variant.fields.length },
         variant.span,
+      );
+    }
+  }
+
+  private compileImplBlock(decl: ImplBlock): void {
+    for (const method of decl.methods) {
+      const globalName = `${decl.typeName.name}$${method.name.name}`;
+      this.compileFunctionPrototype(
+        `${decl.typeName.name}.${method.name.name}`,
+        method.params,
+        method.body,
+        method.span,
+      );
+      this.emit({ op: "DEFINE_GLOBAL", name: globalName }, method.span);
+      this.emit(
+        { op: "REGISTER_METHOD", typeName: decl.typeName.name, methodName: method.name.name, globalName },
+        method.span,
       );
     }
   }

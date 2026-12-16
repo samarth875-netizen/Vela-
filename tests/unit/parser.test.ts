@@ -236,3 +236,23 @@ test("generic struct syntax", () => {
   if (struct.kind !== "struct_decl") return assert.fail("expected struct");
   assert.equal(struct.typeParams.length, 1);
 });
+
+test("impl blocks", () => {
+  const { program, diagnostics } = parse(
+    "struct Point { x: int; } impl Point { fn get(self: Point) -> int { return self.x; } }",
+  );
+  assert.equal(diagnostics.length, 0);
+  const impl = program.declarations[1]!;
+  if (impl.kind !== "impl_block") return assert.fail("expected impl block");
+  assert.equal(impl.methods.length, 1);
+});
+
+test("python-style impl block", () => {
+  const { program, diagnostics } = parse(
+    "struct Point { x: int; }\nimpl Point:\n  def get(self: Point) -> int:\n    return self.x\n",
+  );
+  assert.equal(diagnostics.length, 0);
+  const impl = program.declarations[1]!;
+  if (impl.kind !== "impl_block") return assert.fail("expected impl block");
+  assert.equal(impl.methods.length, 1);
+});

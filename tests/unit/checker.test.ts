@@ -295,3 +295,26 @@ test("generic struct annotations and functions", () => {
     [],
   );
 });
+
+test("method calls type-check", () => {
+  assert.deepEqual(
+    checkSource(`
+      struct Point { x: int; y: int; }
+      impl Point {
+        fn manhattan(self: Point) -> int { return abs(self.x) + abs(self.y); }
+      }
+      fn main() { let p = Point { x: -3, y: 4 }; print(p.manhattan()); }
+    `),
+    [],
+  );
+});
+
+test("unknown methods are reported", () => {
+  assert.deepEqual(
+    checkSource(`
+      struct Point { x: int; }
+      fn main() { let p = Point { x: 1 }; print(p.nope()); }
+    `),
+    ["T0007"],
+  );
+});

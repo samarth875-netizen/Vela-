@@ -21,6 +21,7 @@ export type TokenKind =
   | "kw_return"
   | "kw_struct"
   | "kw_enum"
+  | "kw_impl"
   | "kw_match"
   | "kw_true"
   | "kw_false"
@@ -82,6 +83,7 @@ export const KEYWORDS: ReadonlyMap<string, TokenKind> = new Map<string, TokenKin
   ["return", "kw_return"],
   ["struct", "kw_struct"],
   ["enum", "kw_enum"],
+  ["impl", "kw_impl"],
   ["match", "kw_match"],
   ["true", "kw_true"],
   ["false", "kw_false"],

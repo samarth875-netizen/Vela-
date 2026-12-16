@@ -55,6 +55,11 @@ interface StructInfo {
   readonly fields: Map<string, Type>;
 }
 
+interface MethodInfo {
+  readonly type: FnType;
+  readonly scheme?: TypeScheme;
+}
+
 class TypeEnv {
   private readonly bindings = new Map<string, TypeBinding>();
   private readonly parent: TypeEnv | null;
@@ -85,6 +90,7 @@ class Checker {
   private readonly diagnostics: Diagnostic[] = [];
   private readonly structs = new Map<string, StructInfo>();
   private readonly enums = new Map<string, Map<string, readonly Type[]>>();
+  private readonly methods = new Map<string, Map<string, MethodInfo>>();
   private readonly globals = new TypeEnv();
   private readonly genericScopes: Map<string, Type>[] = [];
   private nextGenericId = 0;
@@ -101,6 +107,7 @@ class Checker {
     this.globals.define("str", { kind: "builtin", name: "str" }, false);
     this.globals.define("abs", { kind: "builtin", name: "abs" }, false);
     this.declareFunctions(program);
+    this.declareImpls(program);
     this.declareTopLevelLets(program);
     for (const decl of program.declarations) {
       if (decl.kind === "let_decl") this.checkTopLevelLet(decl);
@@ -108,6 +115,7 @@ class Checker {
     for (const decl of program.declarations) {
       if (decl.kind === "fn_decl") this.checkFn(decl);
     }
+    this.checkImpls(program);
     return { diagnostics: this.diagnostics };
   }
 
@@ -238,19 +246,68 @@ class Checker {
 
   private checkFn(decl: FnDecl): void {
     const binding = this.globals.lookup(decl.name.name);
-    if (binding === undefined || binding.type.kind !== "fn") return;
-    if (binding.scheme !== undefined) {
-      const scope = new Map<string, Type>();
-      decl.typeParams.forEach((param, i) => {
-        const id = binding.scheme!.ids[i];
-        if (id !== undefined) scope.set(param.name, { kind: "generic", id, name: param.name });
-      });
-      this.genericScopes.push(scope);
-      this.checkFunctionBody(decl, binding.type, this.globals);
-      this.popGenericScope();
+    if (binding === undefined) return;
+    this.checkDeclaredFn(decl, binding.type, binding.scheme);
+  }
+
+  private checkDeclaredFn(decl: FnDecl, signature: Type, scheme: TypeScheme | undefined): void {
+    if (signature.kind !== "fn") return;
+    if (scheme === undefined) {
+      this.checkFunctionBody(decl, signature, this.globals);
       return;
     }
-    this.checkFunctionBody(decl, binding.type, this.globals);
+    const scope = new Map<string, Type>();
+    decl.typeParams.forEach((param, i) => {
+      const id = scheme.ids[i];
+      if (id !== undefined) scope.set(param.name, { kind: "generic", id, name: param.name });
+    });
+    this.genericScopes.push(scope);
+    this.checkFunctionBody(decl, signature, this.globals);
+    this.popGenericScope();
+  }
+
+  private declareImpls(program: Program): void {
+    for (const decl of program.declarations) {
+      if (decl.kind !== "impl_block") continue;
+      if (!this.structs.has(decl.typeName.name) && !this.enums.has(decl.typeName.name)) {
+        this.error("T0003", `unknown type '${decl.typeName.name}'`, decl.typeName.span);
+        continue;
+      }
+      const methods = this.methods.get(decl.typeName.name) ?? new Map<string, MethodInfo>();
+      this.methods.set(decl.typeName.name, methods);
+      for (const method of decl.methods) {
+        if (methods.has(method.name.name)) {
+          this.error(
+            "T0012",
+            `method '${method.name.name}' is already defined for '${decl.typeName.name}'`,
+            method.name.span,
+          );
+          continue;
+        }
+        const scope = this.pushGenericScope(method);
+        const params = method.params.map((param) => this.resolveTypeExpr(param.type));
+        const result = method.returnType === null ? this.unifier.fresh() : this.resolveTypeExpr(method.returnType);
+        this.popGenericScope();
+        const signature: FnType = { kind: "fn", params, result };
+        const scheme: TypeScheme | undefined =
+          scope === null ? undefined : { ids: [...scope.values()].map((generic) => generic.id), type: signature };
+        methods.set(method.name.name, scheme === undefined ? { type: signature } : { type: signature, scheme });
+        if (!this.globals.define(mangledName(decl.typeName.name, method.name.name), signature, false, scheme)) {
+          this.error("T0012", `'${method.name.name}' is already defined`, method.name.span);
+        }
+      }
+    }
+  }
+
+  private checkImpls(program: Program): void {
+    for (const decl of program.declarations) {
+      if (decl.kind !== "impl_block") continue;
+      for (const method of decl.methods) {
+        const binding = this.globals.lookup(mangledName(decl.typeName.name, method.name.name));
+        if (binding === undefined) continue;
+        this.checkDeclaredFn(method, binding.type, binding.scheme);
+      }
+    }
   }
 
   /** Function declared inside a block: a local (closure-producing) binding. */
@@ -458,11 +515,22 @@ class Checker {
         const object = this.unifier.resolve(this.inferExpr(expr.object, env));
         if (object.kind === "struct") {
           const fieldType = this.structField(object, expr.field.name);
-          if (fieldType === undefined) {
-            this.error("T0007", `struct '${object.name}' has no field '${expr.field.name}'`, expr.field.span);
-            return ERROR;
+          if (fieldType !== undefined) return fieldType;
+        }
+        if (object.kind === "struct" || object.kind === "enum") {
+          const method = this.methods.get(object.name)?.get(expr.field.name);
+          if (method !== undefined) {
+            const full = method.scheme === undefined ? method.type : this.instantiate(method.scheme);
+            if (full.kind === "fn" && full.params.length > 0) {
+              return { kind: "fn", params: full.params.slice(1), result: full.result };
+            }
           }
-          return fieldType;
+          this.error(
+            "T0007",
+            `${object.kind === "struct" ? "struct" : "enum"} '${object.name}' has no field or method '${expr.field.name}'`,
+            expr.field.span,
+          );
+          return ERROR;
         }
         if (object.kind === "optional") {
           this.error("T0018", `cannot access field on ${showType(object)}: value may be nil`, expr.object.span);
@@ -968,4 +1036,9 @@ function substituteGenerics(type: Type, substitution: ReadonlyMap<number, Type>)
     default:
       return type;
   }
+}
+
+/** Internal global name of a method; '$' cannot appear in source identifiers. */
+function mangledName(typeName: string, methodName: string): string {
+  return `${typeName}$${methodName}`;
 }

@@ -55,6 +55,7 @@ class ContinueSignal {}
 class Interpreter {
   private readonly globals = new Env();
   private readonly structs = new Map<string, Map<string, TypeExpr>>();
+  private readonly methods = new Map<string, Map<string, Value>>();
   private readonly output: string[] = [];
 
   run(program: Program): RunResult {
@@ -82,6 +83,22 @@ class Interpreter {
           { kind: "fn", name: decl.name.name, params: decl.params, body: decl.body, closure: this.globals },
           decl.span,
         );
+      }
+    }
+    for (const decl of program.declarations) {
+      if (decl.kind !== "impl_block") continue;
+      for (const method of decl.methods) {
+        const value: Value = {
+          kind: "fn",
+          name: `${decl.typeName.name}.${method.name.name}`,
+          params: method.params,
+          body: method.body,
+          closure: this.globals,
+        };
+        this.defineGlobal(`${decl.typeName.name}$${method.name.name}`, value, method.span);
+        const table = this.methods.get(decl.typeName.name) ?? new Map<string, Value>();
+        this.methods.set(decl.typeName.name, table);
+        table.set(method.name.name, value);
       }
     }
     for (const decl of program.declarations) {
@@ -278,12 +295,20 @@ class Interpreter {
       }
       case "field": {
         const object = this.eval(expr.object, env);
-        if (object.kind !== "struct") throw new VelaRuntimeError(`cannot access field on ${typeNameOf(object)}`, expr.object.span);
-        const field = object.fields.get(expr.field.name);
-        if (field === undefined) {
-          throw new VelaRuntimeError(`struct '${object.typeName}' has no field '${expr.field.name}'`, expr.field.span);
+        if (object.kind === "struct") {
+          const field = object.fields.get(expr.field.name);
+          if (field !== undefined) return field;
         }
-        return field;
+        if (object.kind === "struct" || object.kind === "enum") {
+          const typeName = object.kind === "struct" ? object.typeName : object.enumName;
+          const method = this.methods.get(typeName)?.get(expr.field.name);
+          if (method !== undefined) return { kind: "bound_method", function: method, receiver: object };
+          throw new VelaRuntimeError(
+            `${object.kind === "struct" ? "struct" : "enum"} '${typeName}' has no field or method '${expr.field.name}'`,
+            expr.field.span,
+          );
+        }
+        throw new VelaRuntimeError(`cannot access field on ${typeNameOf(object)}`, expr.object.span);
       }
       case "array_lit":
         return arrayVal(expr.elements.map((element) => this.eval(element, env)));
@@ -379,6 +404,7 @@ class Interpreter {
   // -- calls ----------------------------------------------------------------
 
   private call(callee: Value, args: Value[], span: Span): Value {
+    if (callee.kind === "bound_method") return this.call(callee.function, [callee.receiver, ...args], span);
     if (callee.kind === "builtin") return callBuiltin(callee.name, args, span, this.output);
     if (callee.kind === "variant_ctor") {
       if (args.length !== callee.arity) {

@@ -430,6 +430,32 @@ test("generic structs agree at runtime", () => {
   );
 });
 
+test("methods agree", () => {
+  assert.deepEqual(
+    agree(`
+      struct Point { x: int; y: int; }
+      impl Point {
+        fn manhattan(self: Point) -> int { return abs(self.x) + abs(self.y); }
+        fn manhattanSquared(self: Point) -> int {
+          let d = self.manhattan();
+          return d * d;
+        }
+        fn shifted(self: Point, dx: int, dy: int) -> Point {
+          return Point { x: self.x + dx, y: self.y + dy };
+        }
+      }
+      fn main() {
+        let p = Point { x: -3, y: 4 };
+        print(p.manhattan());
+        print(p.manhattanSquared());
+        let q = p.shifted(1, 2);
+        print(q.x, q.y);
+      }
+    `),
+    ["7", "49", "-2 6"],
+  );
+});
+
 test("both backends report the same error for division by zero", () => {
   const { program } = parse("fn main() { print(1 / 0); }");
   const interpreted = errorFrom(() => runProgram(program));

@@ -15,6 +15,7 @@ import type {
   ForStmt,
   Ident,
   IfStmt,
+  ImplBlock,
   LetDecl,
   MatchArm,
   MatchExpr,
@@ -98,6 +99,7 @@ class Parser {
       case "kw_fn": return this.parseFnDecl();
       case "kw_struct": return this.parseStructDecl();
       case "kw_enum": return this.parseEnumDecl();
+      case "kw_impl": return this.parseImplBlock();
       case "kw_let":
       case "kw_const": return this.parseLetDecl();
       case "eof": return null;
@@ -229,6 +231,44 @@ class Parser {
     }
     const end = this.endStatement();
     return { kind: "variant_decl", name, fields, span: mergeSpans(name.span, end) };
+  }
+
+  private parseImplBlock(): ImplBlock {
+    const start = this.advance(); // 'impl'
+    const typeName = this.parseIdent("Expected a type name after 'impl'");
+    const methods: FnDecl[] = [];
+    let end: Span;
+
+    if (this.check("colon")) {
+      this.advance();
+      this.expect("newline", "Expected a newline after ':'");
+      this.skipNewlines();
+      this.expect("indent", "Expected an indented method list");
+      for (;;) {
+        this.skipNewlines();
+        if (this.check("dedent") || this.check("eof")) break;
+        if (!this.check("kw_fn")) {
+          this.error(this.peek(), "Expected a method declaration");
+          this.advance();
+          continue;
+        }
+        methods.push(this.parseFnDecl());
+      }
+      end = this.expect("dedent", "Expected the end of the method list").span;
+    } else {
+      this.expect("lbrace", "Expected '{' or ':' after impl type");
+      while (!this.check("rbrace") && !this.check("eof")) {
+        if (!this.check("kw_fn")) {
+          this.error(this.peek(), "Expected a method declaration");
+          this.advance();
+          continue;
+        }
+        methods.push(this.parseFnDecl());
+      }
+      end = this.expect("rbrace", "Expected '}' after methods").span;
+    }
+
+    return { kind: "impl_block", typeName, methods, span: mergeSpans(start.span, end) };
   }
 
   private parseLetDecl(): LetDecl {

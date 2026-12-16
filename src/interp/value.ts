@@ -16,7 +16,8 @@ export type Value =
   | VmFunctionValue
   | BuiltinValue
   | EnumValue
-  | VariantCtorValue;
+  | VariantCtorValue
+  | BoundMethodValue;
 
 export interface IntValue {
   readonly kind: "int";
@@ -100,6 +101,13 @@ export interface VariantCtorValue {
   readonly arity: number;
 }
 
+/** A method looked up through an instance, e.g. `p.distance`. */
+export interface BoundMethodValue {
+  readonly kind: "bound_method";
+  readonly function: Value;
+  readonly receiver: Value;
+}
+
 export const UNIT: UnitValue = { kind: "unit" };
 
 export function intVal(value: number): IntValue {
@@ -145,6 +153,7 @@ export function typeNameOf(value: Value): string {
     case "builtin": return "builtin function";
     case "enum": return value.enumName;
     case "variant_ctor": return "variant constructor";
+    case "bound_method": return "method";
   }
 }
 
@@ -173,6 +182,8 @@ export function showValue(value: Value): string {
       return `<fn ${value.name}>`;
     case "builtin":
       return `<builtin ${value.name}>`;
+    case "bound_method":
+      return "<method>";
     case "enum":
       return value.fields.length === 0
         ? value.variant
@@ -219,6 +230,7 @@ export function valuesEqual(a: Value, b: Value): boolean {
     case "vm_fn":
     case "builtin":
     case "variant_ctor":
+    case "bound_method":
       return a === b;
   }
 }
