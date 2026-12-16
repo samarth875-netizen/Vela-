@@ -21,6 +21,8 @@ function optimizeDecl(decl: Decl): Decl {
       return decl;
     case "trait_decl":
       return decl;
+    case "type_alias":
+      return decl;
     case "impl_block":
       return { ...decl, methods: decl.methods.map((method) => ({ ...method, body: optimizeBlock(method.body) })) };
     case "fn_decl":

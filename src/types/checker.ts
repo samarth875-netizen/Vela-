@@ -15,6 +15,7 @@ import type {
 } from "../ast/ast.ts";
 import type { Span } from "../span.ts";
 import { error as diagnostic, type Diagnostic } from "../diagnostics.ts";
+import { BUILTIN_NAMES } from "../runtime/builtins.ts";
 import {
   BOOL,
   ERROR,
@@ -83,6 +84,12 @@ class TypeEnv {
     }
     return undefined;
   }
+
+  /** Overrides a name in this scope for the rest of the block (flow narrowing). */
+  refine(name: string, type: Type): void {
+    const existing = this.lookup(name);
+    this.bindings.set(name, { type, mutable: existing?.mutable ?? true });
+  }
 }
 
 class Checker {
@@ -93,6 +100,8 @@ class Checker {
   private readonly methods = new Map<string, Map<string, MethodInfo>>();
   private readonly traits = new Map<string, Map<string, FnType>>();
   private readonly implementations = new Map<string, Set<string>>();
+  private readonly aliases = new Map<string, TypeExpr>();
+  private readonly resolvingAliases = new Set<string>();
   private readonly globals = new TypeEnv();
   private readonly genericScopes: Map<string, Type>[] = [];
   private nextGenericId = 0;
@@ -100,16 +109,16 @@ class Checker {
   private currentReturn: Type | null = null;
 
   check(program: Program): CheckResult {
+    this.registerAliases(program);
     this.registerTraitNames(program);
     this.registerEnumNames(program);
     this.declareStructs(program);
     this.declareEnumVariants(program);
     this.declareTraitMethods(program);
     this.declareVariantConstructors(program);
-    this.globals.define("print", { kind: "builtin", name: "print" }, false);
-    this.globals.define("len", { kind: "builtin", name: "len" }, false);
-    this.globals.define("str", { kind: "builtin", name: "str" }, false);
-    this.globals.define("abs", { kind: "builtin", name: "abs" }, false);
+    for (const name of BUILTIN_NAMES) {
+      this.globals.define(name, { kind: "builtin", name }, false);
+    }
     this.declareFunctions(program);
     this.declareImpls(program);
     this.declareTopLevelLets(program);
@@ -126,28 +135,50 @@ class Checker {
   // -- declarations -------------------------------------------------------
 
   private declareStructs(program: Program): void {
+    // First pass: names and type parameters, so fields can reference their
+    // own struct (recursive types) and each other.
+    const pending = new Set<string>();
     for (const decl of program.declarations) {
       if (decl.kind !== "struct_decl") continue;
+      if (this.structs.has(decl.name.name)) {
+        this.error("T0012", `struct '${decl.name.name}' is already declared`, decl.name.span);
+        continue;
+      }
       const params: GenericType[] = decl.typeParams.map((param) => ({
         kind: "generic",
         id: this.nextGenericId++,
         name: param.name,
       }));
-      if (params.length > 0) {
-        this.genericScopes.push(new Map(params.map((param) => [param.name, param])));
+      this.structs.set(decl.name.name, { params, fields: new Map() });
+      pending.add(decl.name.name);
+    }
+
+    // Second pass: field types.
+    for (const decl of program.declarations) {
+      if (decl.kind !== "struct_decl" || !pending.has(decl.name.name)) continue;
+      pending.delete(decl.name.name);
+      const info = this.structs.get(decl.name.name);
+      if (info === undefined) continue;
+      if (info.params.length > 0) {
+        this.genericScopes.push(new Map(info.params.map((param) => [param.name, param])));
       }
-      const fields = new Map<string, Type>();
       for (const field of decl.fields) {
-        if (fields.has(field.name.name)) {
+        if (info.fields.has(field.name.name)) {
           this.error("T0012", `duplicate field '${field.name.name}'`, field.name.span);
         }
-        fields.set(field.name.name, this.resolveTypeExpr(field.type));
+        info.fields.set(field.name.name, this.resolveTypeExpr(field.type));
       }
-      if (params.length > 0) this.popGenericScope();
-      if (this.structs.has(decl.name.name)) {
-        this.error("T0012", `struct '${decl.name.name}' is already declared`, decl.name.span);
+      if (info.params.length > 0) this.popGenericScope();
+    }
+  }
+
+  private registerAliases(program: Program): void {
+    for (const decl of program.declarations) {
+      if (decl.kind !== "type_alias") continue;
+      if (this.aliases.has(decl.name.name)) {
+        this.error("T0012", `type alias '${decl.name.name}' is already declared`, decl.name.span);
       }
-      this.structs.set(decl.name.name, { params, fields });
+      this.aliases.set(decl.name.name, decl.aliased);
     }
   }
 
@@ -493,6 +524,8 @@ class Checker {
           if (stmt.elseBranch.kind === "if_stmt") this.checkStmt(stmt.elseBranch, elseEnv);
           else this.checkBlock(stmt.elseBranch, elseEnv);
         }
+        // `if x == nil { return; }` means x is non-nil afterwards.
+        if (this.blockExits(stmt.thenBranch)) this.refineAfterCondition(stmt.condition, env);
         return;
       }
       case "while_stmt": {
@@ -889,7 +922,78 @@ class Checker {
       this.error("T0009", `abs expects a number, got ${showType(arg)}`, expr.span);
       return INT;
     }
-    return UNIT_TYPE;
+
+    switch (name) {
+      case "upper":
+      case "lower":
+      case "trim":
+        this.requireArgs(1, expr);
+        this.expectType(argTypes[0], STRING, expr.args[0]?.span ?? expr.span);
+        return STRING;
+      case "find":
+        this.requireArgs(2, expr);
+        return INT;
+      case "split":
+        this.requireArgs(2, expr);
+        return { kind: "array", element: STRING };
+      case "join":
+        this.requireArgs(2, expr);
+        return STRING;
+      case "substring":
+        this.requireArgs(3, expr);
+        return STRING;
+      case "push": {
+        this.requireArgs(2, expr);
+        const element = this.unifier.fresh();
+        this.expectType(argTypes[0], { kind: "array", element }, expr.args[0]?.span ?? expr.span);
+        this.expectType(argTypes[1], element, expr.args[1]?.span ?? expr.span);
+        return UNIT_TYPE;
+      }
+      case "pop": {
+        this.requireArgs(1, expr);
+        const element = this.unifier.fresh();
+        this.expectType(argTypes[0], { kind: "array", element }, expr.args[0]?.span ?? expr.span);
+        return { kind: "optional", inner: element };
+      }
+      case "slice":
+      case "sort": {
+        this.requireArgs(name === "slice" ? 3 : 1, expr);
+        const element = this.unifier.fresh();
+        this.expectType(argTypes[0], { kind: "array", element }, expr.args[0]?.span ?? expr.span);
+        return { kind: "array", element };
+      }
+      case "sqrt":
+        this.requireArgs(1, expr);
+        return FLOAT;
+      case "floor":
+        this.requireArgs(1, expr);
+        return INT;
+      case "min":
+      case "max": {
+        this.requireArgs(2, expr);
+        const a = this.unifier.resolve(argTypes[0] ?? ERROR);
+        const b = this.unifier.resolve(argTypes[1] ?? ERROR);
+        return this.numericResult(name, a, b, expr.span);
+      }
+      case "random":
+        this.requireArgs(0, expr);
+        return FLOAT;
+      case "seedRandom":
+        this.requireArgs(1, expr);
+        return UNIT_TYPE;
+      default:
+        return UNIT_TYPE;
+    }
+  }
+
+  private requireArgs(count: number, expr: CallExpr): void {
+    if (expr.args.length === count) return;
+    this.error("T0004", `expected ${count} argument(s), got ${expr.args.length}`, expr.span);
+  }
+
+  private expectType(actual: Type | undefined, expected: Type, span: Span): void {
+    if (actual === undefined) return;
+    if (!this.isAssignable(expected, actual)) this.mismatch(expected, actual, span);
   }
 
   private inferAssign(expr: AssignExpr, env: TypeEnv): Type {
@@ -1088,6 +1192,44 @@ class Checker {
     return refined;
   }
 
+  /** True when a block always exits (return/throw) on its last statement. */
+  private blockExits(block: Block): boolean {
+    const last = block.statements[block.statements.length - 1];
+    return last !== undefined && this.stmtExits(last);
+  }
+
+  private stmtExits(stmt: Stmt): boolean {
+    switch (stmt.kind) {
+      case "return_stmt":
+      case "throw_stmt":
+        return true;
+      case "block":
+        return this.blockExits(stmt);
+      case "if_stmt":
+        return stmt.elseBranch !== null && this.blockExits(stmt.thenBranch) && this.stmtExits(stmt.elseBranch);
+      default:
+        return false;
+    }
+  }
+
+  /** After `if x == nil { ... }` exits, narrows x below the if. */
+  private refineAfterCondition(condition: Expr, env: TypeEnv): void {
+    if (condition.kind !== "binary") return;
+    const { op, left, right } = condition;
+    if (op !== "eq" && op !== "neq") return;
+    let ident: Extract<Expr, { kind: "ident_expr" }> | null = null;
+    if (left.kind === "ident_expr" && right.kind === "nil_lit") ident = left;
+    else if (right.kind === "ident_expr" && left.kind === "nil_lit") ident = right;
+    if (ident === null) return;
+    const binding = env.lookup(ident.name);
+    if (binding === undefined) return;
+    const resolved = this.unifier.resolve(binding.type);
+    if (resolved.kind !== "optional") return;
+    // Reaching this point means the condition was false; only `x == nil`
+    // being false tells us something useful (`x != nil` being false does not).
+    if (op === "eq") env.refine(ident.name, resolved.inner);
+  }
+
   // -- helpers --------------------------------------------------------------
 
   private resolveTypeExpr(type: TypeExpr): Type {
@@ -1096,6 +1238,17 @@ class Checker {
         for (let i = this.genericScopes.length - 1; i >= 0; i--) {
           const generic = this.genericScopes[i]?.get(type.name);
           if (generic !== undefined) return generic;
+        }
+        const alias = this.aliases.get(type.name);
+        if (alias !== undefined) {
+          if (this.resolvingAliases.has(type.name)) {
+            this.error("T0020", `recursive type alias '${type.name}'`, type.span);
+            return ERROR;
+          }
+          this.resolvingAliases.add(type.name);
+          const resolved = this.resolveTypeExpr(alias);
+          this.resolvingAliases.delete(type.name);
+          return resolved;
         }
         switch (type.name) {
           case "int": return INT;

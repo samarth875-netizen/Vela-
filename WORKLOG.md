@@ -30,3 +30,4 @@ configured, and recorded manually here per session.
 | 2026-12-16 | Language core | 4 | Traits: declarations with signatures, `impl Trait for Type` validation, trait types, implementation registry, dynamic dispatch, assignability, tests |
 | 2026-12-16 | Language core | 3 | String interpolation (`"${expr}"` desugared to `str` concatenation) and tuple types with literal-only indexing, tests |
 | 2026-12-16 | Language core | 4 | Error handling: `throw`, `try`/`catch`/`except`, `VelaThrown` in both backends, VM handler stack with break/continue cleanup, tests |
+| 2026-12-16 | Language core | 4 | Type aliases, recursive struct types (two-phase declaration), post-if nil narrowing, stdlib growth (strings, collections, math, seeded RNG) |

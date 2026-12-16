@@ -373,3 +373,47 @@ test("tuple indices must be literals and in bounds", () => {
 test("try / catch type-checks", () => {
   assert.deepEqual(checkSource('fn main() { try { throw 1; } catch e { print(e); } }'), []);
 });
+
+test("type aliases resolve", () => {
+  assert.deepEqual(
+    checkSource(`
+      type Pair = (int, string);
+      fn first(p: Pair) -> int { return p[0]; }
+      fn main() { let p: Pair = (1, "a"); print(first(p)); }
+    `),
+    [],
+  );
+});
+
+test("recursive type aliases are reported", () => {
+  assert.deepEqual(checkSource("type A = A; fn main() { let x: A = 1; }"), ["T0020"]);
+});
+
+test("recursive struct types", () => {
+  assert.deepEqual(
+    checkSource(`
+      struct Node { value: int; next: Node?; }
+      fn sum(n: Node?) -> int {
+        if n == nil { return 0; }
+        return n.value + sum(n.next);
+      }
+      fn main() { let n = Node { value: 1, next: Node { value: 2, next: nil } }; print(sum(n)); }
+    `),
+    [],
+  );
+});
+
+test("generic recursive structs", () => {
+  assert.deepEqual(
+    checkSource(`
+      struct List<T> { head: T; tail: List<T>?; }
+      fn main() { let l: List<int> = List { head: 1, tail: nil }; print(l.head); }
+    `),
+    [],
+  );
+});
+
+test("stdlib argument types are checked", () => {
+  assert.deepEqual(checkSource("fn main() { print(upper(1)); }"), ["T0001"]);
+  assert.deepEqual(checkSource('fn main() { let xs = [1]; push(xs, "a"); }'), ["T0001"]);
+});

@@ -7,8 +7,37 @@ import {
   showValue,
   stringVal,
   typeNameOf,
+  type ArrayValue,
   type Value,
 } from "../interp/value.ts";
+
+/** Every standard library builtin, in one place. */
+export const BUILTIN_NAMES: readonly string[] = [
+  "print",
+  "len",
+  "str",
+  "abs",
+  "upper",
+  "lower",
+  "trim",
+  "find",
+  "split",
+  "join",
+  "substring",
+  "push",
+  "pop",
+  "slice",
+  "sort",
+  "sqrt",
+  "floor",
+  "min",
+  "max",
+  "random",
+  "seedRandom",
+];
+
+/** Deterministic RNG state for `random`, set by `seedRandom`. */
+let randomState = 42;
 
 /**
  * Standard library functions shared by the interpreter and the VM.
@@ -37,7 +66,130 @@ export function callBuiltin(name: string, args: Value[], span: Span, output: str
       if (arg.kind === "float") return floatVal(Math.abs(arg.value));
       throw new VelaRuntimeError(`abs expects a number, got ${typeNameOf(arg)}`, span);
     }
+    case "upper":
+      return stringVal(expectString(args, 0, span).toUpperCase());
+    case "lower":
+      return stringVal(expectString(args, 0, span).toLowerCase());
+    case "trim":
+      return stringVal(expectString(args, 0, span).trim());
+    case "find":
+      return intVal(expectString(args, 0, span).indexOf(expectString(args, 1, span)));
+    case "split":
+      return {
+        kind: "array",
+        elements: expectString(args, 0, span).split(expectString(args, 1, span)).map(stringVal),
+      };
+    case "join": {
+      const array = expectArray(args, 0, span);
+      const separator = expectString(args, 1, span);
+      const parts = array.elements.map((element, i) => {
+        if (element.kind !== "string") {
+          throw new VelaRuntimeError(`join expects an array of strings, element ${i} is ${typeNameOf(element)}`, span);
+        }
+        return element.value;
+      });
+      return stringVal(parts.join(separator));
+    }
+    case "substring":
+      return stringVal(expectString(args, 0, span).slice(expectInt(args, 1, span), expectInt(args, 2, span)));
+    case "push": {
+      const array = expectArray(args, 0, span);
+      const value = args[1];
+      if (value === undefined) throw new VelaRuntimeError("push expects 2 arguments", span);
+      array.elements.push(value);
+      return UNIT;
+    }
+    case "pop": {
+      const array = expectArray(args, 0, span);
+      return array.elements.pop() ?? { kind: "nil" };
+    }
+    case "slice": {
+      const array = expectArray(args, 0, span);
+      return { kind: "array", elements: array.elements.slice(expectInt(args, 1, span), expectInt(args, 2, span)) };
+    }
+    case "sort": {
+      const array = expectArray(args, 0, span);
+      const elements = [...array.elements];
+      elements.sort(compareValues);
+      return { kind: "array", elements };
+    }
+    case "sqrt":
+      return floatVal(Math.sqrt(expectNumber(args, 0, span)));
+    case "floor":
+      return intVal(Math.floor(expectNumber(args, 0, span)));
+    case "min":
+    case "max": {
+      const a = args[0];
+      const b = args[1];
+      if (a === undefined || b === undefined || !isNumericValue(a) || !isNumericValue(b)) {
+        throw new VelaRuntimeError(`${name} expects two numbers`, span);
+      }
+      const result = name === "min" ? Math.min(a.value, b.value) : Math.max(a.value, b.value);
+      return a.kind === "int" && b.kind === "int" ? intVal(result) : floatVal(result);
+    }
+    case "random": {
+      randomState = (Math.imul(randomState, 1664525) + 1013904223) >>> 0;
+      return floatVal(randomState / 4294967296);
+    }
+    case "seedRandom": {
+      randomState = expectInt(args, 0, span) >>> 0;
+      return UNIT;
+    }
     default:
       throw new VelaRuntimeError(`unknown builtin '${name}'`, span);
   }
+}
+
+function isNumericValue(value: Value): value is { kind: "int" | "float"; value: number } {
+  return value.kind === "int" || value.kind === "float";
+}
+
+function expectString(args: Value[], index: number, span: Span): string {
+  const arg = args[index];
+  if (arg === undefined || arg.kind !== "string") {
+    throw new VelaRuntimeError(
+      `argument ${index + 1} must be a string, got ${arg === undefined ? "nothing" : typeNameOf(arg)}`,
+      span,
+    );
+  }
+  return arg.value;
+}
+
+function expectInt(args: Value[], index: number, span: Span): number {
+  const arg = args[index];
+  if (arg === undefined || arg.kind !== "int") {
+    throw new VelaRuntimeError(
+      `argument ${index + 1} must be an int, got ${arg === undefined ? "nothing" : typeNameOf(arg)}`,
+      span,
+    );
+  }
+  return arg.value;
+}
+
+function expectArray(args: Value[], index: number, span: Span): ArrayValue {
+  const arg = args[index];
+  if (arg === undefined || arg.kind !== "array") {
+    throw new VelaRuntimeError(
+      `argument ${index + 1} must be an array, got ${arg === undefined ? "nothing" : typeNameOf(arg)}`,
+      span,
+    );
+  }
+  return arg;
+}
+
+function expectNumber(args: Value[], index: number, span: Span): number {
+  const arg = args[index];
+  if (arg === undefined || !isNumericValue(arg)) {
+    throw new VelaRuntimeError(
+      `argument ${index + 1} must be a number, got ${arg === undefined ? "nothing" : typeNameOf(arg)}`,
+      span,
+    );
+  }
+  return arg.value;
+}
+
+function compareValues(a: Value, b: Value): number {
+  if (isNumericValue(a) && isNumericValue(b)) return a.value - b.value;
+  if (a.kind === "string" && b.kind === "string") return a.value < b.value ? -1 : a.value > b.value ? 1 : 0;
+  throw new VelaRuntimeError(`cannot compare ${typeNameOf(a)} and ${typeNameOf(b)}`, { start: 0, end: 0 });
 }

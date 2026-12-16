@@ -563,6 +563,68 @@ test("uncaught errors agree", () => {
   assert.equal(executed.message, interpreted.message);
 });
 
+test("recursive structs agree", () => {
+  assert.deepEqual(
+    agree(`
+      struct Node { value: int; next: Node?; }
+      fn sum(n: Node?) -> int {
+        if n == nil { return 0; }
+        return n.value + sum(n.next);
+      }
+      fn main() { let n = Node { value: 1, next: Node { value: 2, next: nil } }; print(sum(n)); }
+    `),
+    ["3"],
+  );
+});
+
+test("extended stdlib agrees", () => {
+  assert.deepEqual(
+    agree(`
+      fn main() {
+        print(upper("vela"));
+        print(lower("VELA"));
+        print(trim("  hi  "));
+        print(find("hello", "ll"));
+        print(split("a,b,c", ","));
+        print(join(["a", "b"], "-"));
+        print(substring("hello", 1, 4));
+        let xs = [3, 1, 2];
+        push(xs, 0);
+        print(xs);
+        print(sort(xs));
+        print(slice(xs, 1, 3));
+        print(pop(xs));
+        print(xs);
+        print(sqrt(9));
+        print(floor(2.9));
+        print(min(3, 5));
+        print(max(2.5, 1));
+        seedRandom(7);
+        print(random() < 1.0);
+      }
+    `),
+    [
+      "VELA",
+      "vela",
+      "hi",
+      "2",
+      "[a, b, c]",
+      "a-b",
+      "ell",
+      "[3, 1, 2, 0]",
+      "[0, 1, 2, 3]",
+      "[1, 2]",
+      "0",
+      "[3, 1, 2]",
+      "3",
+      "2",
+      "3",
+      "2.5",
+      "true",
+    ],
+  );
+});
+
 test("string interpolation agrees", () => {
   const source = [
     "fn main() {",

@@ -144,6 +144,7 @@ class Compiler {
         case "enum_decl": this.compileEnumDecl(declaration); break;
         case "impl_block": this.compileImplBlock(declaration); break;
         case "trait_decl": break; // traits are purely static
+        case "type_alias": break; // aliases are purely static
         case "fn_decl": this.compileFnDecl(declaration); break;
         case "let_decl": this.compileTopLevelLet(declaration); break;
       }

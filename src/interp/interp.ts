@@ -28,7 +28,7 @@ import {
 } from "./value.ts";
 import { VelaRuntimeError, VelaThrown } from "../runtime/errors.ts";
 import { applyBinary, applyUnary } from "../runtime/ops.ts";
-import { callBuiltin } from "../runtime/builtins.ts";
+import { callBuiltin, BUILTIN_NAMES } from "../runtime/builtins.ts";
 
 export { VelaRuntimeError } from "../runtime/errors.ts";
 
@@ -63,10 +63,9 @@ class Interpreter {
     for (const decl of program.declarations) {
       if (decl.kind === "struct_decl") this.declareStruct(decl.name.name, decl.fields);
     }
-    this.defineGlobal("print", { kind: "builtin", name: "print" }, { start: 0, end: 0 });
-    this.defineGlobal("len", { kind: "builtin", name: "len" }, { start: 0, end: 0 });
-    this.defineGlobal("str", { kind: "builtin", name: "str" }, { start: 0, end: 0 });
-    this.defineGlobal("abs", { kind: "builtin", name: "abs" }, { start: 0, end: 0 });
+    for (const name of BUILTIN_NAMES) {
+      this.defineGlobal(name, { kind: "builtin", name }, { start: 0, end: 0 });
+    }
     for (const decl of program.declarations) {
       if (decl.kind !== "enum_decl") continue;
       for (const variant of decl.variants) {

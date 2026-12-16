@@ -33,6 +33,7 @@ import type {
   TryStmt,
   TypeExpr,
   TraitDecl,
+  TypeAliasDecl,
   VariantDecl,
   WhileStmt,
 } from "../ast/ast.ts";
@@ -103,6 +104,7 @@ class Parser {
       case "kw_fn": return this.parseFnDecl();
       case "kw_struct": return this.parseStructDecl();
       case "kw_enum": return this.parseEnumDecl();
+      case "kw_type": return this.parseTypeAliasDecl();
       case "kw_impl": return this.parseImplBlock();
       case "kw_trait": return this.parseTraitDecl();
       case "kw_let":
@@ -193,6 +195,15 @@ class Parser {
     }
 
     return { kind: "struct_decl", name, typeParams, fields, span: mergeSpans(start.span, end) };
+  }
+
+  private parseTypeAliasDecl(): TypeAliasDecl {
+    const start = this.advance(); // 'type'
+    const name = this.parseIdent("Expected a type alias name");
+    this.expect("assign", "Expected '=' in type alias");
+    const aliased = this.parseType();
+    const end = this.endStatement();
+    return { kind: "type_alias", name, aliased, span: mergeSpans(start.span, end) };
   }
 
   private parseEnumDecl(): EnumDecl {

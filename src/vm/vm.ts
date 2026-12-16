@@ -3,7 +3,7 @@ import type { Span } from "../span.ts";
 import type { FunctionPrototype } from "../compiler/chunk.ts";
 import { VelaRuntimeError, VelaThrown } from "../runtime/errors.ts";
 import { applyBinary, applyUnary } from "../runtime/ops.ts";
-import { callBuiltin } from "../runtime/builtins.ts";
+import { callBuiltin, BUILTIN_NAMES } from "../runtime/builtins.ts";
 import {
   UNIT,
   arrayVal,
@@ -79,10 +79,9 @@ class VM {
   private collected = 0;
 
   constructor() {
-    this.globals.set("print", { kind: "builtin", name: "print" });
-    this.globals.set("len", { kind: "builtin", name: "len" });
-    this.globals.set("str", { kind: "builtin", name: "str" });
-    this.globals.set("abs", { kind: "builtin", name: "abs" });
+    for (const name of BUILTIN_NAMES) {
+      this.globals.set(name, { kind: "builtin", name });
+    }
   }
 
   run(main: FunctionPrototype): VmRunResult {

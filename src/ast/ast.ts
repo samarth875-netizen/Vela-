@@ -11,7 +11,13 @@ export interface Program extends Node {
 
 // -- declarations ---------------------------------------------------------
 
-export type Decl = FnDecl | StructDecl | LetDecl | EnumDecl | ImplBlock | TraitDecl;
+export type Decl = FnDecl | StructDecl | LetDecl | EnumDecl | ImplBlock | TraitDecl | TypeAliasDecl;
+
+export interface TypeAliasDecl extends Node {
+  readonly kind: "type_alias";
+  readonly name: Ident;
+  readonly aliased: TypeExpr;
+}
 
 export interface ImplBlock extends Node {
   readonly kind: "impl_block";
