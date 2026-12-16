@@ -27,6 +27,7 @@ import {
   showType,
   type FnType,
   type GenericType,
+  type StructType,
   type Type,
 } from "./types.ts";
 
@@ -47,6 +48,11 @@ interface TypeBinding {
   readonly type: Type;
   readonly mutable: boolean;
   readonly scheme?: TypeScheme;
+}
+
+interface StructInfo {
+  readonly params: readonly GenericType[];
+  readonly fields: Map<string, Type>;
 }
 
 class TypeEnv {
@@ -77,7 +83,7 @@ class TypeEnv {
 class Checker {
   private readonly unifier = new Unifier();
   private readonly diagnostics: Diagnostic[] = [];
-  private readonly structs = new Map<string, Map<string, Type>>();
+  private readonly structs = new Map<string, StructInfo>();
   private readonly enums = new Map<string, Map<string, readonly Type[]>>();
   private readonly globals = new TypeEnv();
   private readonly genericScopes: Map<string, Type>[] = [];
@@ -107,8 +113,17 @@ class Checker {
 
   // -- declarations -------------------------------------------------------
 
-  private declareStructs(program: Program): void {    for (const decl of program.declarations) {
+  private declareStructs(program: Program): void {
+    for (const decl of program.declarations) {
       if (decl.kind !== "struct_decl") continue;
+      const params: GenericType[] = decl.typeParams.map((param) => ({
+        kind: "generic",
+        id: this.nextGenericId++,
+        name: param.name,
+      }));
+      if (params.length > 0) {
+        this.genericScopes.push(new Map(params.map((param) => [param.name, param])));
+      }
       const fields = new Map<string, Type>();
       for (const field of decl.fields) {
         if (fields.has(field.name.name)) {
@@ -116,10 +131,11 @@ class Checker {
         }
         fields.set(field.name.name, this.resolveTypeExpr(field.type));
       }
+      if (params.length > 0) this.popGenericScope();
       if (this.structs.has(decl.name.name)) {
         this.error("T0012", `struct '${decl.name.name}' is already declared`, decl.name.span);
       }
-      this.structs.set(decl.name.name, fields);
+      this.structs.set(decl.name.name, { params, fields });
     }
   }
 
@@ -441,7 +457,7 @@ class Checker {
       case "field": {
         const object = this.unifier.resolve(this.inferExpr(expr.object, env));
         if (object.kind === "struct") {
-          const fieldType = this.structs.get(object.name)?.get(expr.field.name);
+          const fieldType = this.structField(object, expr.field.name);
           if (fieldType === undefined) {
             this.error("T0007", `struct '${object.name}' has no field '${expr.field.name}'`, expr.field.span);
             return ERROR;
@@ -464,28 +480,35 @@ class Checker {
         return { kind: "array", element: this.unifier.resolve(element) };
       }
       case "struct_lit": {
-        const declared = this.structs.get(expr.typeName.name);
-        if (declared === undefined) {
+        const info = this.structs.get(expr.typeName.name);
+        if (info === undefined) {
           this.error("T0003", `unknown struct '${expr.typeName.name}'`, expr.typeName.span);
           for (const init of expr.fields) this.inferExpr(init.value, env);
           return ERROR;
         }
+        const substitution = new Map<number, Type>();
+        for (const param of info.params) substitution.set(param.id, this.unifier.fresh());
         for (const init of expr.fields) {
-          const fieldType = declared.get(init.name.name);
+          const fieldType = info.fields.get(init.name.name);
           if (fieldType === undefined) {
             this.error("T0007", `struct '${expr.typeName.name}' has no field '${init.name.name}'`, init.name.span);
             this.inferExpr(init.value, env);
             continue;
           }
+          const instantiated = substituteGenerics(fieldType, substitution);
           const valueType = this.inferExpr(init.value, env);
-          if (!this.isAssignable(fieldType, valueType)) this.mismatch(fieldType, valueType, init.value.span);
+          if (!this.isAssignable(instantiated, valueType)) this.mismatch(instantiated, valueType, init.value.span);
         }
-        for (const name of declared.keys()) {
+        for (const name of info.fields.keys()) {
           if (!expr.fields.some((init) => init.name.name === name)) {
             this.error("T0007", `missing field '${name}' in '${expr.typeName.name}' literal`, expr.span);
           }
         }
-        return { kind: "struct", name: expr.typeName.name };
+        return {
+          kind: "struct",
+          name: expr.typeName.name,
+          args: info.params.map((param) => this.unifier.resolve(substitution.get(param.id)!)),
+        };
       }
       case "assign":
         return this.inferAssign(expr, env);
@@ -695,7 +718,7 @@ class Checker {
     if (target.kind === "field") {
       const object = this.unifier.resolve(this.inferExpr(target.object, env));
       if (object.kind === "struct") {
-        const fieldType = this.structs.get(object.name)?.get(target.field.name);
+        const fieldType = this.structField(object, target.field.name);
         if (fieldType === undefined) {
           this.error("T0007", `struct '${object.name}' has no field '${target.field.name}'`, target.field.span);
           return valueType;
@@ -806,6 +829,16 @@ class Checker {
     else bindings.set(name, type);
   }
 
+  /** Field type of a struct instance, with its type arguments substituted. */
+  private structField(type: StructType, field: string): Type | undefined {
+    const info = this.structs.get(type.name);
+    const fieldType = info?.fields.get(field);
+    if (fieldType === undefined || info === undefined) return fieldType;
+    const substitution = new Map<number, Type>();
+    info.params.forEach((param, i) => substitution.set(param.id, type.args[i] ?? this.unifier.fresh()));
+    return substituteGenerics(fieldType, substitution);
+  }
+
   /** Field types of `name` if it is a variant of the enum type, else undefined. */
   private enumVariant(type: Type, name: string): readonly Type[] | undefined {
     const resolved = this.unifier.resolve(type);
@@ -855,7 +888,19 @@ class Checker {
           case "string": return STRING;
           case "unit": return UNIT_TYPE;
           default:
-            if (this.structs.has(type.name)) return { kind: "struct", name: type.name };
+            if (this.structs.has(type.name)) {
+              const info = this.structs.get(type.name)!;
+              const args = type.typeArgs.map((arg) => this.resolveTypeExpr(arg));
+              if (args.length !== info.params.length) {
+                this.error(
+                  "T0003",
+                  `struct '${type.name}' expects ${info.params.length} type argument(s), got ${args.length}`,
+                  type.span,
+                );
+                return ERROR;
+              }
+              return { kind: "struct", name: type.name, args };
+            }
             if (this.enums.has(type.name)) return { kind: "enum", name: type.name };
             this.error("T0003", `unknown type '${type.name}'`, type.span);
             return ERROR;
@@ -916,6 +961,10 @@ function substituteGenerics(type: Type, substitution: ReadonlyMap<number, Type>)
         params: type.params.map((param) => substituteGenerics(param, substitution)),
         result: substituteGenerics(type.result, substitution),
       };
+    case "struct":
+      return { kind: "struct", name: type.name, args: type.args.map((arg) => substituteGenerics(arg, substitution)) };
+    case "optional":
+      return { kind: "optional", inner: substituteGenerics(type.inner, substitution) };
     default:
       return type;
   }

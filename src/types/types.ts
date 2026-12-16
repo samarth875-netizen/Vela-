@@ -25,6 +25,7 @@ export interface ArrayType {
 export interface StructType {
   readonly kind: "struct";
   readonly name: string;
+  readonly args: readonly Type[];
 }
 
 export interface EnumType {
@@ -134,8 +135,11 @@ export class Unifier {
         return true;
       case "array":
         return this.unify(left.element, (right as ArrayType).element);
-      case "struct":
-        return left.name === (right as StructType).name;
+      case "struct": {
+        const other = right as StructType;
+        if (left.name !== other.name || left.args.length !== other.args.length) return false;
+        return left.args.every((arg, i) => this.unify(arg, other.args[i]!));
+      }
       case "enum":
         return left.name === (right as EnumType).name;
       case "fn": {
@@ -172,7 +176,7 @@ export function showType(type: Type): string {
     case "array":
       return `[${showType(type.element)}]`;
     case "struct":
-      return type.name;
+      return type.args.length === 0 ? type.name : `${type.name}<${type.args.map(showType).join(", ")}>`;
     case "enum":
       return type.name;
     case "optional":

@@ -419,6 +419,17 @@ test("optional structs agree", () => {
   );
 });
 
+test("generic structs agree at runtime", () => {
+  assert.deepEqual(
+    agree(`
+      struct Box<T> { value: T; }
+      fn unbox<T>(b: Box<T>) -> T { return b.value; }
+      fn main() { print(unbox(Box { value: 7 })); print(unbox(Box { value: "hi" })); }
+    `),
+    ["7", "hi"],
+  );
+});
+
 test("both backends report the same error for division by zero", () => {
   const { program } = parse("fn main() { print(1 / 0); }");
   const interpreted = errorFrom(() => runProgram(program));

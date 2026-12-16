@@ -25,3 +25,4 @@ configured, and recorded manually here per session.
 | 2026-12-16 | Language core | 4 | Enums/tagged unions, `match` with destructuring and exhaustiveness checking, variant constructors in both backends, `=>` token |
 | 2026-12-16 | Language core | 3 | `T?` optionals, `nil`, null-safety errors on optional access, nil-check flow narrowing, directional assignability |
 | 2026-12-16 | Language core | 3 | Module loader: inline imports (`import "file.vela";`, `import name;`), dedupe, cycle detection, source-mapped diagnostics, CLI integration |
+| 2026-12-16 | Language core | 3 | Generic structs: type parameters, instantiation at literals, substituted field types, `Box<int>` annotations, tests |

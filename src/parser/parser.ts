@@ -138,6 +138,13 @@ class Parser {
   private parseStructDecl(): StructDecl {
     const start = this.advance(); // 'struct'
     const name = this.parseIdent("Expected a struct name");
+    const typeParams: Ident[] = [];
+    if (this.match("lt")) {
+      do {
+        typeParams.push(this.parseIdent("Expected a type parameter name"));
+      } while (this.match("comma"));
+      this.expect("gt", "Expected '>' after type parameters");
+    }
     const fields: StructFieldDecl[] = [];
     let end: Span;
 
@@ -178,7 +185,7 @@ class Parser {
       end = this.expect("rbrace", "Expected '}' after struct fields").span;
     }
 
-    return { kind: "struct_decl", name, fields, span: mergeSpans(start.span, end) };
+    return { kind: "struct_decl", name, typeParams, fields, span: mergeSpans(start.span, end) };
   }
 
   private parseEnumDecl(): EnumDecl {
@@ -630,7 +637,16 @@ class Parser {
     const token = this.peek();
     if (token.kind === "ident") {
       this.advance();
-      return { kind: "named_type", name: token.lexeme, span: token.span };
+      const typeArgs: TypeExpr[] = [];
+      let end = token.span.end;
+      if (this.match("lt")) {
+        do {
+          typeArgs.push(this.parseType());
+        } while (this.match("comma"));
+        const close = this.expect("gt", "Expected '>' after type arguments");
+        end = close.span.end;
+      }
+      return { kind: "named_type", name: token.lexeme, typeArgs, span: { start: token.span.start, end } };
     }
     if (this.match("lbracket")) {
       const open = this.previous();
@@ -653,7 +669,7 @@ class Parser {
       return { kind: "fn_type", params, result, span: mergeSpans(start.span, result.span) };
     }
     this.error(token, "Expected a type");
-    return { kind: "named_type", name: "<error>", span: token.span };
+    return { kind: "named_type", name: "<error>", typeArgs: [], span: token.span };
   }
 
   // -- token helpers ---------------------------------------------------------

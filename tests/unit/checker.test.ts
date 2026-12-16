@@ -254,3 +254,44 @@ test("narrowed optional allows field access", () => {
     [],
   );
 });
+
+test("generic structs infer and check", () => {
+  assert.deepEqual(
+    checkSource(`
+      struct Box<T> { value: T; }
+      fn main() {
+        let b = Box { value: 42 };
+        let n: int = b.value;
+        let s: string = Box { value: "hi" }.value;
+        print(n, s);
+      }
+    `),
+    [],
+  );
+});
+
+test("generic struct field types are checked", () => {
+  assert.deepEqual(
+    checkSource(`
+      struct Box<T> { value: T; }
+      fn main() { let b = Box { value: 42 }; let s: string = b.value; }
+    `),
+    ["T0001"],
+  );
+});
+
+test("generic struct annotations and functions", () => {
+  assert.deepEqual(
+    checkSource(`
+      struct Pair<A, B> { first: A; second: B; }
+      fn swap<A, B>(p: Pair<A, B>) -> Pair<B, A> {
+        return Pair { first: p.second, second: p.first };
+      }
+      fn main() {
+        let p = swap(Pair { first: 1, second: "x" });
+        print(p.first, p.second);
+      }
+    `),
+    [],
+  );
+});

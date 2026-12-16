@@ -226,3 +226,13 @@ fn area(s: Shape) -> float {
   assert.equal(program.declarations[0]!.kind, "enum_decl");
   assert.equal(program.declarations[1]!.kind, "fn_decl");
 });
+
+test("generic struct syntax", () => {
+  const { program, diagnostics } = parse(
+    "struct Box<T> { value: T; } fn f(b: Box<int>) -> int { return b.value; }",
+  );
+  assert.equal(diagnostics.length, 0);
+  const struct = program.declarations[0]!;
+  if (struct.kind !== "struct_decl") return assert.fail("expected struct");
+  assert.equal(struct.typeParams.length, 1);
+});

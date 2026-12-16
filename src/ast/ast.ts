@@ -62,6 +62,7 @@ export interface StructFieldDecl extends Node {
 export interface StructDecl extends Node {
   readonly kind: "struct_decl";
   readonly name: Ident;
+  readonly typeParams: readonly Ident[];
   readonly fields: readonly StructFieldDecl[];
 }
 
@@ -145,6 +146,7 @@ export interface OptionalTypeExpr extends Node {
 export interface NamedType extends Node {
   readonly kind: "named_type";
   readonly name: string;
+  readonly typeArgs: readonly TypeExpr[];
 }
 
 export interface ArrayType extends Node {
