@@ -6,6 +6,7 @@ import type {
   Expr,
   FnDecl,
   LetDecl,
+  Param,
   Program,
   Stmt,
   TypeExpr,
@@ -208,18 +209,28 @@ class Checker {
   }
 
   private checkFunctionBody(decl: FnDecl, signature: FnType, parent: TypeEnv): void {
+    this.checkCallableBody(decl.params, decl.returnType, decl.body, signature, parent);
+  }
+
+  private checkCallableBody(
+    params: readonly Param[],
+    returnType: TypeExpr | null,
+    body: Block,
+    signature: FnType,
+    parent: TypeEnv,
+  ): void {
     const env = new TypeEnv(parent);
-    decl.params.forEach((param, i) => {
+    params.forEach((param, i) => {
       env.define(param.name.name, signature.params[i] ?? ERROR, false);
     });
     const previousReturn = this.currentReturn;
     const previousLoopDepth = this.loopDepth;
     this.currentReturn = signature.result;
     this.loopDepth = 0;
-    this.checkBlock(decl.body, env);
+    this.checkBlock(body, env);
     this.loopDepth = previousLoopDepth;
     this.currentReturn = previousReturn;
-    if (decl.returnType === null && this.unifier.resolve(signature.result).kind === "var") {
+    if (returnType === null && this.unifier.resolve(signature.result).kind === "var") {
       this.unifier.unify(signature.result, UNIT_TYPE);
     }
   }
@@ -423,6 +434,13 @@ class Checker {
       }
       case "assign":
         return this.inferAssign(expr, env);
+      case "fn_expr": {
+        const params = expr.params.map((param) => this.resolveTypeExpr(param.type));
+        const result = expr.returnType === null ? this.unifier.fresh() : this.resolveTypeExpr(expr.returnType);
+        const signature: FnType = { kind: "fn", params, result };
+        this.checkCallableBody(expr.params, expr.returnType, expr.body, signature, env);
+        return signature;
+      }
       case "error_expr":
         return ERROR;
     }

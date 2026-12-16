@@ -286,6 +286,35 @@ test("python-style for loop agrees", () => {
   assert.deepEqual(agree("def main():\n  for i in 0..3:\n    print(i)\n"), ["0", "1", "2"]);
 });
 
+test("lambdas agree", () => {
+  assert.deepEqual(
+    agree(`
+      fn apply(f: fn(int) -> int, x: int) -> int { return f(x); }
+      fn main() {
+        let double = fn (x: int) -> int { return x * 2; };
+        print(apply(double, 21));
+        print(apply(fn (x: int) -> int { return x + 1; }, 41));
+      }
+    `),
+    ["42", "42"],
+  );
+});
+
+test("lambdas capture outer locals", () => {
+  assert.deepEqual(
+    agree(`
+      fn makeAdder(n: int) -> fn(int) -> int {
+        return fn (x: int) -> int { return x + n; };
+      }
+      fn main() {
+        let add5 = makeAdder(5);
+        print(add5(10));
+      }
+    `),
+    ["15"],
+  );
+});
+
 test("both backends report the same error for division by zero", () => {
   const { program } = parse("fn main() { print(1 / 0); }");
   const interpreted = errorFrom(() => runProgram(program));

@@ -33,6 +33,14 @@ export interface FnDecl extends Node {
   readonly body: Block;
 }
 
+/** Anonymous function expression: `fn (x: int) -> int { ... }`. */
+export interface FnExpr extends Node {
+  readonly kind: "fn_expr";
+  readonly params: readonly Param[];
+  readonly returnType: TypeExpr | null;
+  readonly body: Block;
+}
+
 export interface StructFieldDecl extends Node {
   readonly kind: "field_decl";
   readonly name: Ident;
@@ -150,6 +158,7 @@ export type Expr =
   | ArrayLit
   | StructLit
   | AssignExpr
+  | FnExpr
   | ErrorExpr;
 
 export interface IntLit extends Node {

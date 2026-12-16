@@ -105,6 +105,8 @@ function optimizeExpr(expr: Expr): Expr {
       return { ...expr, fields: expr.fields.map((field) => ({ ...field, value: optimizeExpr(field.value) })) };
     case "assign":
       return { ...expr, target: optimizeExpr(expr.target), value: optimizeExpr(expr.value) };
+    case "fn_expr":
+      return { ...expr, body: optimizeBlock(expr.body) };
   }
 }
 

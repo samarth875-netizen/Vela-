@@ -196,3 +196,13 @@ test("for loops over arrays and ranges", () => {
   if (second.kind !== "for_stmt") return;
   assert.ok(second.rangeEnd !== null);
 });
+
+test("lambda expressions", () => {
+  const { program, diagnostics } = parse("fn main() { let f = fn (x: int) -> int { return x; }; }");
+  assert.equal(diagnostics.length, 0);
+  const fn = program.declarations[0]!;
+  if (fn.kind !== "fn_decl") return assert.fail("expected fn");
+  const stmt = fn.body.statements[0]!;
+  if (stmt.kind !== "let_decl") return assert.fail("expected let");
+  assert.equal(stmt.initializer.kind, "fn_expr");
+});

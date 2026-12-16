@@ -5,6 +5,7 @@ import type {
   FnDecl,
   ForStmt,
   LetDecl,
+  Param,
   Program,
   Stmt,
   StructDecl,
@@ -164,12 +165,23 @@ class Compiler {
   }
 
   private compileFnDecl(decl: FnDecl): void {
-    const enclosing = this.current();
     // Declare the name before compiling the body so the function can recurse.
-    const localSlot = enclosing.isTopLevel ? null : this.declareLocal(decl.name.name, false);
+    const localSlot = this.current().isTopLevel ? null : this.declareLocal(decl.name.name, false);
+    this.compileFunctionPrototype(decl.name.name, decl.params, decl.body, decl.span);
+    if (localSlot === null) this.emit({ op: "DEFINE_GLOBAL", name: decl.name.name }, decl.span);
+    else this.emit({ op: "DEFINE_LOCAL", slot: localSlot }, decl.span);
+  }
 
+  /** Compiles a function body and leaves its closure on the operand stack. */
+  private compileFunctionPrototype(
+    name: string,
+    params: readonly Param[],
+    body: Block,
+    span: Span,
+  ): void {
+    const enclosing = this.current();
     this.contexts.push({
-      builder: new ChunkBuilder(decl.name.name),
+      builder: new ChunkBuilder(name),
       scopes: [],
       nextSlot: 0,
       maxSlot: 0,
@@ -179,23 +191,21 @@ class Compiler {
       loops: [],
     });
     this.beginScope();
-    for (const param of decl.params) this.declareLocal(param.name.name, false);
-    this.compileBlock(decl.body);
-    this.emit({ op: "UNIT" }, decl.span);
-    this.emit({ op: "RETURN" }, decl.span);
+    for (const param of params) this.declareLocal(param.name.name, false);
+    this.compileBlock(body);
+    this.emit({ op: "UNIT" }, span);
+    this.emit({ op: "RETURN" }, span);
     const context = this.contexts.pop()!;
 
     const prototype: FunctionPrototype = {
-      name: decl.name.name,
-      arity: decl.params.length,
+      name,
+      arity: params.length,
       localCount: context.maxSlot,
       upvalueCount: context.upvalues.length,
       chunk: context.builder.build(),
     };
     const protoIndex = enclosing.builder.addConstant({ kind: "proto", proto: prototype });
-    this.emit({ op: "CLOSURE", protoIndex, upvalues: context.upvalues }, decl.span);
-    if (localSlot === null) this.emit({ op: "DEFINE_GLOBAL", name: decl.name.name }, decl.span);
-    else this.emit({ op: "DEFINE_LOCAL", slot: localSlot }, decl.span);
+    this.emit({ op: "CLOSURE", protoIndex, upvalues: context.upvalues }, span);
   }
 
   // -- statements ---------------------------------------------------------
@@ -421,6 +431,9 @@ class Compiler {
         return;
       case "assign":
         this.compileAssign(expr);
+        return;
+      case "fn_expr":
+        this.compileFunctionPrototype("<lambda>", expr.params, expr.body, expr.span);
         return;
       case "error_expr":
         this.emit({ op: "UNIT" }, expr.span);

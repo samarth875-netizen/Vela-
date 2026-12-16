@@ -21,3 +21,4 @@ configured, and recorded manually here per session.
 | 2026-12-15 | Full scope | 3 | Mark-sweep GC: heap registry, root scanning (stack/globals/frames/upvalues), collection stats, survival tests |
 | 2026-12-16 | Python-style syntax | 3 | Indentation blocks (NEWLINE/INDENT/DEDENT), `def`/`elif`/`#` aliases, newline terminators, Python-style structs, example + golden test |
 | 2026-12-16 | Language core | 3 | `for` over arrays and ranges, `break`/`continue` in both backends, loop contexts in the compiler, `LEN` opcode, tests |
+| 2026-12-16 | Language core | 2 | Anonymous function expressions, callable value refactor, lambda inference and closure compilation, tests |

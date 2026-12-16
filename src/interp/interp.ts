@@ -67,7 +67,7 @@ class Interpreter {
       if (decl.kind === "fn_decl") {
         this.defineGlobal(
           decl.name.name,
-          { kind: "fn", name: decl.name.name, declaration: decl, closure: this.globals },
+          { kind: "fn", name: decl.name.name, params: decl.params, body: decl.body, closure: this.globals },
           decl.span,
         );
       }
@@ -116,7 +116,7 @@ class Interpreter {
         this.execLet(stmt, env);
         return;
       case "fn_decl": {
-        const fn: Value = { kind: "fn", name: stmt.name.name, declaration: stmt, closure: env };
+        const fn: Value = { kind: "fn", name: stmt.name.name, params: stmt.params, body: stmt.body, closure: env };
         if (!env.define(stmt.name.name, fn, false)) {
           throw new VelaRuntimeError(`'${stmt.name.name}' is already defined in this scope`, stmt.name.span);
         }
@@ -257,6 +257,8 @@ class Interpreter {
         return this.evalStructLit(expr, env);
       case "assign":
         return this.evalAssign(expr, env);
+      case "fn_expr":
+        return { kind: "fn", name: "<lambda>", params: expr.params, body: expr.body, closure: env };
       case "error_expr":
         throw new VelaRuntimeError("cannot evaluate an invalid expression", expr.span);
     }
@@ -335,7 +337,7 @@ class Interpreter {
     if (callee.kind !== "fn") {
       throw new VelaRuntimeError(`cannot call a value of type ${typeNameOf(callee)}`, span);
     }
-    const declaration = callee.declaration;
+    const declaration = callee;
     if (args.length !== declaration.params.length) {
       throw new VelaRuntimeError(
         `function '${callee.name}' expects ${declaration.params.length} argument(s), got ${args.length}`,

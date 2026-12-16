@@ -168,3 +168,17 @@ test("break outside a loop", () => {
 test("iterating a non-array", () => {
   assert.deepEqual(checkSource("fn main() { for x in 1 { print(x); } }"), ["T0010"]);
 });
+
+test("lambda result types are checked", () => {
+  assert.deepEqual(
+    checkSource("fn main() { let f = fn (x: int) -> int { return x; }; let s: string = f(1); }"),
+    ["T0001"],
+  );
+});
+
+test("lambdas infer their return type", () => {
+  assert.deepEqual(
+    checkSource("fn main() { let f = fn (x: int) { return x + 1; }; let n: int = f(1); print(n); }"),
+    [],
+  );
+});

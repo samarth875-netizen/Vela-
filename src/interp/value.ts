@@ -1,4 +1,4 @@
-import type { FnDecl } from "../ast/ast.ts";
+import type { Block, Param } from "../ast/ast.ts";
 import type { FunctionPrototype } from "../compiler/chunk.ts";
 import type { Env } from "./env.ts";
 
@@ -54,7 +54,8 @@ export interface StructValue {
 export interface FunctionValue {
   readonly kind: "fn";
   readonly name: string;
-  readonly declaration: FnDecl;
+  readonly params: readonly Param[];
+  readonly body: Block;
   readonly closure: Env;
 }
 

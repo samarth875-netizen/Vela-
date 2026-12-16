@@ -113,15 +113,7 @@ class Parser {
       this.expect("gt", "Expected '>' after type parameters");
     }
     this.expect("lparen", "Expected '(' after function name");
-    const params: Param[] = [];
-    if (!this.check("rparen")) {
-      do {
-        const paramName = this.parseIdent("Expected a parameter name");
-        this.expect("colon", "Expected ':' after parameter name");
-        const type = this.parseType();
-        params.push({ kind: "param", name: paramName, type, span: mergeSpans(paramName.span, type.span) });
-      } while (this.match("comma"));
-    }
+    const params = this.parseParams();
     this.expect("rparen", "Expected ')' after parameters");
     let returnType: TypeExpr | null = null;
     if (this.match("arrow")) returnType = this.parseType();
@@ -252,6 +244,19 @@ class Parser {
     const expression = this.parseExpression();
     const end = this.endStatement();
     return { kind: "expr_stmt", expression, span: mergeSpans(expression.span, end) };
+  }
+
+  private parseParams(): Param[] {
+    const params: Param[] = [];
+    if (!this.check("rparen")) {
+      do {
+        const paramName = this.parseIdent("Expected a parameter name");
+        this.expect("colon", "Expected ':' after parameter name");
+        const type = this.parseType();
+        params.push({ kind: "param", name: paramName, type, span: mergeSpans(paramName.span, type.span) });
+      } while (this.match("comma"));
+    }
+    return params;
   }
 
   private parseIfStmt(start = this.advance()): IfStmt {
@@ -424,6 +429,15 @@ class Parser {
       }
       case "lbracket":
         return this.parseArrayLiteral();
+      case "kw_fn": {
+        const start = this.advance();
+        this.expect("lparen", "Expected '(' after 'fn'");
+        const params = this.parseParams();
+        this.expect("rparen", "Expected ')' after parameters");
+        const returnType = this.match("arrow") ? this.parseType() : null;
+        const body = this.parseBlock();
+        return { kind: "fn_expr", params, returnType, body, span: mergeSpans(start.span, body.span) };
+      }
       default:
         this.error(token, `Expected an expression, found ${describeToken(token.kind)}`);
         return { kind: "error_expr", span: token.span };
