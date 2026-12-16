@@ -29,6 +29,8 @@ import type {
   StructFieldDecl,
   StructFieldInit,
   StructLit,
+  ThrowStmt,
+  TryStmt,
   TypeExpr,
   TraitDecl,
   VariantDecl,
@@ -387,6 +389,8 @@ class Parser {
     if (this.check("kw_for")) return this.parseForStmt();
     if (this.check("kw_break")) return this.parseBreakStmt();
     if (this.check("kw_continue")) return this.parseContinueStmt();
+    if (this.check("kw_try")) return this.parseTryStmt();
+    if (this.check("kw_throw")) return this.parseThrowStmt();
     if (this.check("kw_return")) return this.parseReturnStmt();
     if (this.check("lbrace")) return this.parseBlock();
 
@@ -454,6 +458,22 @@ class Parser {
     const start = this.advance(); // 'continue'
     this.endStatement();
     return { kind: "continue_stmt", span: start.span };
+  }
+
+  private parseThrowStmt(): ThrowStmt {
+    const start = this.advance(); // 'throw'
+    const value = this.parseExpression();
+    const end = this.endStatement();
+    return { kind: "throw_stmt", value, span: mergeSpans(start.span, end) };
+  }
+
+  private parseTryStmt(): TryStmt {
+    const start = this.advance(); // 'try'
+    const body = this.parseBlock();
+    this.expect("kw_catch", "Expected 'catch' or 'except' after the try block");
+    const errorName = this.parseIdent("Expected a name for the caught error");
+    const handler = this.parseBlock();
+    return { kind: "try_stmt", body, errorName, handler, span: mergeSpans(start.span, handler.span) };
   }
 
   private parseReturnStmt(): ReturnStmt {

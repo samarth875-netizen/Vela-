@@ -1,7 +1,7 @@
 import type { BinaryOp, UnaryOp } from "../ast/ast.ts";
 import type { Span } from "../span.ts";
 import type { FunctionPrototype } from "../compiler/chunk.ts";
-import { VelaRuntimeError } from "../runtime/errors.ts";
+import { VelaRuntimeError, VelaThrown } from "../runtime/errors.ts";
 import { applyBinary, applyUnary } from "../runtime/ops.ts";
 import { callBuiltin } from "../runtime/builtins.ts";
 import {
@@ -9,6 +9,7 @@ import {
   arrayVal,
   boolVal,
   intVal,
+  showValue,
   structVal,
   typeNameOf,
   type ArrayValue,
@@ -56,6 +57,13 @@ type HeapObject = ArrayValue | StructValue | VmFunctionValue | UpvalueCell;
 interface Frame {
   readonly locals: (UpvalueCell | undefined)[];
   readonly upvalues: readonly UpvalueCell[];
+  readonly handlers: Handler[];
+}
+
+/** An active `try` block: where to resume and the stack height to restore. */
+interface Handler {
+  readonly target: number;
+  readonly stackHeight: number;
 }
 
 class VM {
@@ -78,10 +86,17 @@ class VM {
   }
 
   run(main: FunctionPrototype): VmRunResult {
-    this.execute(main);
-    const entry = this.globals.get("main");
-    if (entry !== undefined && entry.kind === "vm_fn") {
-      this.callValue(entry, [], main.chunk.spans[0] ?? { start: 0, end: 0 });
+    try {
+      this.execute(main);
+      const entry = this.globals.get("main");
+      if (entry !== undefined && entry.kind === "vm_fn") {
+        this.callValue(entry, [], main.chunk.spans[0] ?? { start: 0, end: 0 });
+      }
+    } catch (error) {
+      if (error instanceof VelaThrown) {
+        throw new VelaRuntimeError(`uncaught error: ${showValue(error.value)}`, error.span);
+      }
+      throw error;
     }
     return { output: this.output, gc: { collections: this.collections, collected: this.collected } };
   }
@@ -101,7 +116,8 @@ class VM {
         locals[i] = cell;
       }
     });
-    this.frames.push({ locals, upvalues });
+    const frame: Frame = { locals, upvalues, handlers: [] };
+    this.frames.push(frame);
     const code = prototype.chunk.code;
     const spans = prototype.chunk.spans;
     let ip = 0;
@@ -298,10 +314,41 @@ class VM {
         case "LOOP":
           ip = instruction.target;
           break;
+        case "TRY":
+          frame.handlers.push({ target: instruction.target, stackHeight: this.stack.length });
+          break;
+        case "END_TRY":
+        case "POP_HANDLER":
+          frame.handlers.pop();
+          break;
+        case "THROW": {
+          const value = this.pop(span);
+          const handler = frame.handlers.pop();
+          if (handler === undefined) {
+            this.frames.pop();
+            throw new VelaThrown(value, span);
+          }
+          this.stack.length = handler.stackHeight;
+          this.stack.push(value);
+          ip = handler.target;
+          break;
+        }
         case "CALL": {
           const args = this.stack.splice(this.stack.length - instruction.argc, instruction.argc);
           const callee = this.pop(span);
-          this.stack.push(this.callValue(callee, args, span));
+          try {
+            this.stack.push(this.callValue(callee, args, span));
+          } catch (error) {
+            if (!(error instanceof VelaThrown)) throw error;
+            const handler = frame.handlers.pop();
+            if (handler === undefined) {
+              this.frames.pop();
+              throw error;
+            }
+            this.stack.length = handler.stackHeight;
+            this.stack.push(error.value);
+            ip = handler.target;
+          }
           break;
         }
         case "RETURN":

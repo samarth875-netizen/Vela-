@@ -533,6 +533,16 @@ class Checker {
           this.error("T0014", `'${stmt.kind === "break_stmt" ? "break" : "continue"}' outside of a loop`, stmt.span);
         }
         return;
+      case "throw_stmt":
+        this.inferExpr(stmt.value, env);
+        return;
+      case "try_stmt": {
+        this.checkBlock(stmt.body, env);
+        const catchEnv = new TypeEnv(env);
+        catchEnv.define(stmt.errorName.name, this.unifier.fresh(), false);
+        this.checkBlock(stmt.handler, catchEnv);
+        return;
+      }
       case "return_stmt": {
         if (this.currentReturn === null) {
           this.error("T0011", "'return' outside of a function", stmt.span);

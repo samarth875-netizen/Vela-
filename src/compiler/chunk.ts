@@ -37,6 +37,10 @@ export type Instruction =
   | { op: "JUMP_IF_FALSE"; target: number }
   | { op: "JUMP_IF_TRUE"; target: number }
   | { op: "LOOP"; target: number }
+  | { op: "TRY"; target: number }
+  | { op: "END_TRY" }
+  | { op: "POP_HANDLER" }
+  | { op: "THROW" }
   | { op: "CALL"; argc: number }
   | { op: "RETURN" }
   | { op: "BUILD_ARRAY"; count: number }
@@ -110,6 +114,7 @@ function formatInstruction(instruction: Instruction): string {
     case "JUMP_IF_FALSE": return `JUMP_IF_FALSE -> ${instruction.target}`;
     case "JUMP_IF_TRUE": return `JUMP_IF_TRUE -> ${instruction.target}`;
     case "LOOP": return `LOOP -> ${instruction.target}`;
+    case "TRY": return `TRY -> ${instruction.target}`;
     case "CALL": return `CALL ${instruction.argc}`;
     case "BUILD_ARRAY": return `BUILD_ARRAY ${instruction.count}`;
     case "DEFINE_STRUCT": return `DEFINE_STRUCT ${instruction.name} { ${instruction.fields.join(", ")} }`;

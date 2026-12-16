@@ -56,6 +56,10 @@ function optimizeStmt(stmt: Stmt): Stmt {
     case "break_stmt":
     case "continue_stmt":
       return stmt;
+    case "throw_stmt":
+      return { ...stmt, value: optimizeExpr(stmt.value) };
+    case "try_stmt":
+      return { ...stmt, body: optimizeBlock(stmt.body), handler: optimizeBlock(stmt.handler) };
     case "block":
       return optimizeBlock(stmt);
     case "if_stmt":

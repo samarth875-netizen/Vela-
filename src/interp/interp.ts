@@ -20,12 +20,13 @@ import {
   boolVal,
   floatVal,
   intVal,
+  showValue,
   stringVal,
   structVal,
   typeNameOf,
   valuesEqual,
 } from "./value.ts";
-import { VelaRuntimeError } from "../runtime/errors.ts";
+import { VelaRuntimeError, VelaThrown } from "../runtime/errors.ts";
 import { applyBinary, applyUnary } from "../runtime/ops.ts";
 import { callBuiltin } from "../runtime/builtins.ts";
 
@@ -106,7 +107,14 @@ class Interpreter {
     }
     const main = this.globals.lookup("main");
     if (main !== undefined && main.kind === "fn") {
-      this.call(main, [], program.span);
+      try {
+        this.call(main, [], program.span);
+      } catch (signal) {
+        if (signal instanceof VelaThrown) {
+          throw new VelaRuntimeError(`uncaught error: ${showValue(signal.value)}`, signal.span);
+        }
+        throw signal;
+      }
     }
     return { output: this.output };
   }
@@ -202,6 +210,19 @@ class Interpreter {
         throw new BreakSignal();
       case "continue_stmt":
         throw new ContinueSignal();
+      case "throw_stmt":
+        throw new VelaThrown(this.eval(stmt.value, env), stmt.span);
+      case "try_stmt": {
+        try {
+          this.execBlock(stmt.body, env);
+        } catch (signal) {
+          if (!(signal instanceof VelaThrown)) throw signal;
+          const catchEnv = new Env(env);
+          catchEnv.define(stmt.errorName.name, signal.value, false);
+          this.execBlock(stmt.handler, catchEnv);
+        }
+        return;
+      }
       case "return_stmt":
         throw new ReturnSignal(stmt.value === null ? UNIT : this.eval(stmt.value, env));
       case "expr_stmt":

@@ -369,3 +369,7 @@ test("tuple indices must be literals and in bounds", () => {
   assert.deepEqual(checkSource("fn main() { let t = (1, 2); let i = 0; print(t[i]); }"), ["T0010"]);
   assert.deepEqual(checkSource("fn main() { let t = (1, 2); print(t[5]); }"), ["T0010"]);
 });
+
+test("try / catch type-checks", () => {
+  assert.deepEqual(checkSource('fn main() { try { throw 1; } catch e { print(e); } }'), []);
+});

@@ -103,6 +103,8 @@ export type Stmt =
   | ForStmt
   | BreakStmt
   | ContinueStmt
+  | ThrowStmt
+  | TryStmt
   | ReturnStmt
   | ExprStmt
   | Block
@@ -142,6 +144,18 @@ export interface BreakStmt extends Node {
 
 export interface ContinueStmt extends Node {
   readonly kind: "continue_stmt";
+}
+
+export interface ThrowStmt extends Node {
+  readonly kind: "throw_stmt";
+  readonly value: Expr;
+}
+
+export interface TryStmt extends Node {
+  readonly kind: "try_stmt";
+  readonly body: Block;
+  readonly errorName: Ident;
+  readonly handler: Block;
 }
 
 export interface ReturnStmt extends Node {

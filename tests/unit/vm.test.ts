@@ -485,6 +485,84 @@ test("tuples agree", () => {
   );
 });
 
+test("try / catch agrees", () => {
+  assert.deepEqual(
+    agree(`
+      fn boom(n: int) -> int {
+        if n < 0 { throw "negative"; }
+        return n;
+      }
+      fn safe(n: int) -> int {
+        try {
+          return boom(n);
+        } catch e {
+          print("caught \${e}");
+          return -1;
+        }
+      }
+      fn main() {
+        print(safe(5));
+        print(safe(-2));
+      }
+    `),
+    ["5", "caught negative", "-1"],
+  );
+});
+
+test("rethrowing agrees", () => {
+  assert.deepEqual(
+    agree(`
+      fn inner() {
+        try { throw 42; } catch e { throw e + 1; }
+      }
+      fn main() {
+        try { inner(); } catch e { print(e); }
+      }
+    `),
+    ["43"],
+  );
+});
+
+test("break out of a try block agrees", () => {
+  assert.deepEqual(
+    agree(`
+      fn main() {
+        for i in 0..5 {
+          try {
+            if i == 2 { break; }
+            print(i);
+          } catch e {
+            print(e);
+          }
+        }
+        print("done");
+      }
+    `),
+    ["0", "1", "done"],
+  );
+});
+
+test("python-style try / except agrees", () => {
+  assert.deepEqual(
+    agree(`
+def main():
+  try:
+    throw "oops"
+  except e:
+    print("handled \${e}")
+`),
+    ["handled oops"],
+  );
+});
+
+test("uncaught errors agree", () => {
+  const { program } = parse("fn main() { throw 7; }");
+  const interpreted = errorFrom(() => runProgram(program));
+  const compiled = compile(program);
+  const executed = errorFrom(() => runBytecode(compiled.main));
+  assert.equal(executed.message, interpreted.message);
+});
+
 test("string interpolation agrees", () => {
   const source = [
     "fn main() {",

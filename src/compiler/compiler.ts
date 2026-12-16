@@ -91,7 +91,8 @@ function isJumpInstruction(instruction: Instruction): instruction is JumpInstruc
     instruction.op === "JUMP" ||
     instruction.op === "JUMP_IF_FALSE" ||
     instruction.op === "JUMP_IF_TRUE" ||
-    instruction.op === "LOOP"
+    instruction.op === "LOOP" ||
+    instruction.op === "TRY"
   );
 }
 
@@ -104,6 +105,8 @@ interface LocalBinding {
 interface LoopContext {
   readonly breakJumps: number[];
   readonly continueJumps: number[];
+  /** Handler depth when the loop started, for break/continue cleanup. */
+  readonly handlerDepth: number;
 }
 
 interface Context {
@@ -115,6 +118,7 @@ interface Context {
   readonly enclosing: Context | null;
   readonly upvalues: UpvalueCapture[];
   readonly loops: LoopContext[];
+  handlerDepth: number;
 }
 
 class Compiler {
@@ -131,6 +135,7 @@ class Compiler {
       enclosing: null,
       upvalues: [],
       loops: [],
+      handlerDepth: 0,
     });
     this.beginScope();
     for (const declaration of program.declarations) {
@@ -221,6 +226,7 @@ class Compiler {
       enclosing,
       upvalues: [],
       loops: [],
+      handlerDepth: 0,
     });
     this.beginScope();
     for (const param of params) this.declareLocal(param.name.name, false);
@@ -282,7 +288,7 @@ class Compiler {
         this.compileExpr(stmt.condition);
         const exitJump = this.emit({ op: "JUMP_IF_FALSE", target: 0 }, stmt.condition.span);
         this.emit({ op: "POP" }, stmt.condition.span);
-        const loop: LoopContext = { breakJumps: [], continueJumps: [] };
+        const loop: LoopContext = { breakJumps: [], continueJumps: [], handlerDepth: this.current().handlerDepth };
         this.current().loops.push(loop);
         this.compileBlock(stmt.body);
         this.current().loops.pop();
@@ -299,13 +305,36 @@ class Compiler {
       case "break_stmt": {
         const loop = this.currentLoop();
         if (loop === null) return;
+        this.emitHandlerCleanup(loop.handlerDepth);
         loop.breakJumps.push(this.emit({ op: "JUMP", target: 0 }, stmt.span));
         return;
       }
       case "continue_stmt": {
         const loop = this.currentLoop();
         if (loop === null) return;
+        this.emitHandlerCleanup(loop.handlerDepth);
         loop.continueJumps.push(this.emit({ op: "LOOP", target: 0 }, stmt.span));
+        return;
+      }
+      case "throw_stmt":
+        this.compileExpr(stmt.value);
+        this.emit({ op: "THROW" }, stmt.span);
+        return;
+      case "try_stmt": {
+        const tryJump = this.emit({ op: "TRY", target: 0 }, stmt.span);
+        this.current().handlerDepth += 1;
+        this.compileBlock(stmt.body);
+        this.current().handlerDepth -= 1;
+        this.emit({ op: "END_TRY" }, stmt.span);
+        const endJump = this.emit({ op: "JUMP", target: 0 }, stmt.span);
+
+        this.patch(tryJump);
+        this.beginScope();
+        const errorSlot = this.declareLocal(stmt.errorName.name, false);
+        this.emit({ op: "DEFINE_LOCAL", slot: errorSlot }, stmt.errorName.span);
+        this.compileBlock(stmt.handler);
+        this.endScope();
+        this.patch(endJump);
         return;
       }
       case "return_stmt": {
@@ -344,7 +373,7 @@ class Compiler {
       this.emit({ op: "GET_LOCAL", slot: startSlot }, stmt.span);
       this.emit({ op: "DEFINE_LOCAL", slot: variableSlot }, stmt.span);
 
-      const loop: LoopContext = { breakJumps: [], continueJumps: [] };
+      const loop: LoopContext = { breakJumps: [], continueJumps: [], handlerDepth: this.current().handlerDepth };
       this.current().loops.push(loop);
       this.compileBlock(stmt.body);
       this.current().loops.pop();
@@ -384,7 +413,7 @@ class Compiler {
       this.emit({ op: "GET_INDEX" }, stmt.span);
       this.emit({ op: "DEFINE_LOCAL", slot: variableSlot }, stmt.span);
 
-      const loop: LoopContext = { breakJumps: [], continueJumps: [] };
+      const loop: LoopContext = { breakJumps: [], continueJumps: [], handlerDepth: this.current().handlerDepth };
       this.current().loops.push(loop);
       this.compileBlock(stmt.body);
       this.current().loops.pop();
@@ -707,5 +736,12 @@ class Compiler {
 
   private patchTo(at: number, target: number): void {
     this.current().builder.patchJumpTo(at, target);
+  }
+
+  /** Pops exception handlers opened between the loop start and here. */
+  private emitHandlerCleanup(targetDepth: number): void {
+    for (let depth = this.current().handlerDepth; depth > targetDepth; depth--) {
+      this.emit({ op: "POP_HANDLER" }, { start: 0, end: 0 });
+    }
   }
 }
