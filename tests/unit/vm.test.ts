@@ -577,6 +577,15 @@ test("recursive structs agree", () => {
   );
 });
 
+test("stack overflow is reported identically", () => {
+  const { program } = parse("fn loop() -> int { return loop(); } fn main() { print(loop()); }");
+  const interpreted = errorFrom(() => runProgram(program));
+  const compiled = compile(program);
+  const executed = errorFrom(() => runBytecode(compiled.main));
+  assert.equal(executed.message, interpreted.message);
+  assert.match(executed.message, /stack overflow/);
+});
+
 test("extended stdlib agrees", () => {
   assert.deepEqual(
     agree(`

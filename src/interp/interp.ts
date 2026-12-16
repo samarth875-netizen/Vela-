@@ -26,7 +26,7 @@ import {
   typeNameOf,
   valuesEqual,
 } from "./value.ts";
-import { VelaRuntimeError, VelaThrown } from "../runtime/errors.ts";
+import { VelaRuntimeError, VelaThrown, MAX_CALL_DEPTH } from "../runtime/errors.ts";
 import { applyBinary, applyUnary } from "../runtime/ops.ts";
 import { callBuiltin, BUILTIN_NAMES } from "../runtime/builtins.ts";
 
@@ -58,6 +58,7 @@ class Interpreter {
   private readonly structs = new Map<string, Map<string, TypeExpr>>();
   private readonly methods = new Map<string, Map<string, Value>>();
   private readonly output: string[] = [];
+  private callDepth = 0;
 
   run(program: Program): RunResult {
     for (const decl of program.declarations) {
@@ -451,13 +452,22 @@ class Interpreter {
     declaration.params.forEach((param, i) => {
       env.define(param.name.name, args[i]!, false);
     });
-    try {
-      this.execBlock(declaration.body, env);
-    } catch (signal) {
-      if (signal instanceof ReturnSignal) return signal.value;
-      throw signal;
+    this.callDepth += 1;
+    if (this.callDepth > MAX_CALL_DEPTH) {
+      this.callDepth -= 1;
+      throw new VelaRuntimeError("stack overflow: call depth exceeded", span);
     }
-    return UNIT;
+    try {
+      try {
+        this.execBlock(declaration.body, env);
+      } catch (signal) {
+        if (signal instanceof ReturnSignal) return signal.value;
+        throw signal;
+      }
+      return UNIT;
+    } finally {
+      this.callDepth -= 1;
+    }
   }
 
   private expectBool(value: Value, span: Span): boolean {

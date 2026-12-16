@@ -1,7 +1,7 @@
 import type { BinaryOp, UnaryOp } from "../ast/ast.ts";
 import type { Span } from "../span.ts";
 import type { FunctionPrototype } from "../compiler/chunk.ts";
-import { VelaRuntimeError, VelaThrown } from "../runtime/errors.ts";
+import { VelaRuntimeError, VelaThrown, MAX_CALL_DEPTH } from "../runtime/errors.ts";
 import { applyBinary, applyUnary } from "../runtime/ops.ts";
 import { callBuiltin, BUILTIN_NAMES } from "../runtime/builtins.ts";
 import {
@@ -483,6 +483,9 @@ class VM {
           `function '${callee.name}' expects ${prototype.arity} argument(s), got ${args.length}`,
           span,
         );
+      }
+      if (this.frames.length >= MAX_CALL_DEPTH) {
+        throw new VelaRuntimeError("stack overflow: call depth exceeded", span);
       }
       return this.execute(prototype, args, callee.upvalues);
     }

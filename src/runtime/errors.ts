@@ -1,6 +1,9 @@
 import type { Span } from "../span.ts";
 import type { Value } from "../interp/value.ts";
 
+/** Maximum nested Vela calls before the runtime reports a stack overflow. */
+export const MAX_CALL_DEPTH = 500;
+
 /** Error raised by the runtime (interpreter or VM) during execution. */
 export class VelaRuntimeError extends Error {
   readonly span: Span;
