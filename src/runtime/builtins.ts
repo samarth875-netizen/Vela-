@@ -1,5 +1,6 @@
 import type { Span } from "../span.ts";
 import { VelaRuntimeError } from "./errors.ts";
+import { MAX_ARRAY_LENGTH, MAX_STRING_LENGTH } from "./ops.ts";
 import {
   UNIT,
   floatVal,
@@ -88,7 +89,9 @@ export function callBuiltin(name: string, args: Value[], span: Span, output: str
         }
         return element.value;
       });
-      return stringVal(parts.join(separator));
+      const joined = parts.join(separator);
+      if (joined.length > MAX_STRING_LENGTH) throw new VelaRuntimeError("string too large", span);
+      return stringVal(joined);
     }
     case "substring":
       return stringVal(expectString(args, 0, span).slice(expectInt(args, 1, span), expectInt(args, 2, span)));
@@ -96,6 +99,7 @@ export function callBuiltin(name: string, args: Value[], span: Span, output: str
       const array = expectArray(args, 0, span);
       const value = args[1];
       if (value === undefined) throw new VelaRuntimeError("push expects 2 arguments", span);
+      if (array.elements.length >= MAX_ARRAY_LENGTH) throw new VelaRuntimeError("array too large", span);
       array.elements.push(value);
       return UNIT;
     }

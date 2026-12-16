@@ -27,8 +27,13 @@ export interface VmRunResult {
   };
 }
 
-export function runBytecode(main: FunctionPrototype): VmRunResult {
-  return new VM().run(main);
+export interface VmOptions {
+  /** Instruction budget; guards against runaway programs in tests. */
+  readonly maxSteps?: number;
+}
+
+export function runBytecode(main: FunctionPrototype, options: VmOptions = {}): VmRunResult {
+  return new VM(options.maxSteps ?? null).run(main);
 }
 
 const OPCODE_TO_BINARY: Record<
@@ -78,7 +83,11 @@ class VM {
   private collections = 0;
   private collected = 0;
 
-  constructor() {
+  private readonly maxSteps: number | null;
+  private steps = 0;
+
+  constructor(maxSteps: number | null = null) {
+    this.maxSteps = maxSteps;
     for (const name of BUILTIN_NAMES) {
       this.globals.set(name, { kind: "builtin", name });
     }
@@ -123,6 +132,10 @@ class VM {
 
     while (ip < code.length) {
       if (this.allocationsSinceGc >= GC_THRESHOLD) this.collect();
+      this.steps += 1;
+      if (this.maxSteps !== null && this.steps > this.maxSteps) {
+        throw new VelaRuntimeError("step limit exceeded", spans[ip] ?? { start: 0, end: 0 });
+      }
       const instruction = code[ip]!;
       const span: Span = spans[ip] ?? { start: 0, end: 0 };
       ip += 1;

@@ -165,6 +165,7 @@ class Parser {
       for (;;) {
         this.skipNewlines();
         if (this.check("dedent") || this.check("eof")) break;
+        const before = this.index;
         const fieldName = this.parseIdent("Expected a field name");
         this.expect("colon", "Expected ':' after field name");
         const type = this.parseType();
@@ -175,11 +176,13 @@ class Parser {
           type,
           span: mergeSpans(fieldName.span, type.span),
         });
+        if (this.index === before) this.advance(); // guarantee progress
       }
       end = this.expect("dedent", "Expected the end of the field list").span;
     } else {
       this.expect("lbrace", "Expected '{' or ':' after struct name");
       while (!this.check("rbrace") && !this.check("eof")) {
+        const before = this.index;
         const fieldName = this.parseIdent("Expected a field name");
         this.expect("colon", "Expected ':' after field name");
         const type = this.parseType();
@@ -190,6 +193,7 @@ class Parser {
           type,
           span: mergeSpans(fieldName.span, type.span),
         });
+        if (this.index === before) this.advance(); // guarantee progress
       }
       end = this.expect("rbrace", "Expected '}' after struct fields").span;
     }
@@ -220,13 +224,17 @@ class Parser {
       for (;;) {
         this.skipNewlines();
         if (this.check("dedent") || this.check("eof")) break;
+        const before = this.index;
         variants.push(this.parseVariantDecl());
+        if (this.index === before) this.advance(); // guarantee progress
       }
       end = this.expect("dedent", "Expected the end of the variant list").span;
     } else {
       this.expect("lbrace", "Expected '{' or ':' after enum name");
       while (!this.check("rbrace") && !this.check("eof")) {
+        const before = this.index;
         variants.push(this.parseVariantDecl());
+        if (this.index === before) this.advance(); // guarantee progress
       }
       end = this.expect("rbrace", "Expected '}' after enum variants").span;
     }
@@ -306,13 +314,17 @@ class Parser {
       for (;;) {
         this.skipNewlines();
         if (this.check("dedent") || this.check("eof")) break;
+        const before = this.index;
         methods.push(this.parseMethodSig());
+        if (this.index === before) this.advance(); // guarantee progress
       }
       end = this.expect("dedent", "Expected the end of the method list").span;
     } else {
       this.expect("lbrace", "Expected '{' or ':' after trait name");
       while (!this.check("rbrace") && !this.check("eof")) {
+        const before = this.index;
         methods.push(this.parseMethodSig());
+        if (this.index === before) this.advance(); // guarantee progress
       }
       end = this.expect("rbrace", "Expected '}' after method signatures").span;
     }
@@ -804,15 +816,19 @@ class Parser {
       for (;;) {
         this.skipNewlines();
         if (this.check("dedent") || this.check("eof")) break;
+        const before = this.index;
         arms.push(this.parseMatchArm());
+        if (this.index === before) this.advance(); // guarantee progress
       }
       end = this.expect("dedent", "Expected the end of the arm list").span;
     } else {
       this.expect("lbrace", "Expected '{' or ':' after match value");
       this.skipNewlines();
       while (!this.check("rbrace") && !this.check("eof")) {
+        const before = this.index;
         arms.push(this.parseMatchArm());
         this.skipNewlines();
+        if (this.index === before) this.advance(); // guarantee progress
       }
       end = this.expect("rbrace", "Expected '}' after match arms").span;
     }

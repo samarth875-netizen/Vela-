@@ -36,9 +36,14 @@ export interface RunResult {
   readonly output: readonly string[];
 }
 
+export interface RunOptions {
+  /** Rough evaluation budget; guards against runaway programs in tests. */
+  readonly maxSteps?: number;
+}
+
 /** Executes a parsed program and returns captured stdout lines. */
-export function runProgram(program: Program): RunResult {
-  return new Interpreter().run(program);
+export function runProgram(program: Program, options: RunOptions = {}): RunResult {
+  return new Interpreter(options.maxSteps ?? null).run(program);
 }
 
 class ReturnSignal {
@@ -59,6 +64,12 @@ class Interpreter {
   private readonly methods = new Map<string, Map<string, Value>>();
   private readonly output: string[] = [];
   private callDepth = 0;
+  private readonly maxSteps: number | null;
+  private steps = 0;
+
+  constructor(maxSteps: number | null = null) {
+    this.maxSteps = maxSteps;
+  }
 
   run(program: Program): RunResult {
     for (const decl of program.declarations) {
@@ -265,6 +276,10 @@ class Interpreter {
   }
 
   private eval(expr: Expr, env: Env): Value {
+    this.steps += 1;
+    if (this.maxSteps !== null && this.steps > this.maxSteps) {
+      throw new VelaRuntimeError("step limit exceeded", expr.span);
+    }
     switch (expr.kind) {
       case "int_lit":
         return intVal(expr.value);

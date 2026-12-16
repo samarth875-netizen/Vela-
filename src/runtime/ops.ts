@@ -12,6 +12,10 @@ import {
 } from "../interp/value.ts";
 import { VelaRuntimeError } from "./errors.ts";
 
+/** Caps that keep runaway Vela programs from exhausting host memory. */
+export const MAX_STRING_LENGTH = 1_000_000;
+export const MAX_ARRAY_LENGTH = 100_000;
+
 /** Shared operator semantics for the interpreter and the VM. */
 export function applyUnary(op: UnaryOp, operand: Value, span: Span): Value {
   switch (op) {
@@ -30,7 +34,12 @@ export function applyBinary(op: BinaryOp, left: Value, right: Value, span: Span)
     case "add":
       if (left.kind === "int" && right.kind === "int") return intVal(left.value + right.value);
       if (isNumeric(left) && isNumeric(right)) return floatVal(left.value + right.value);
-      if (left.kind === "string" && right.kind === "string") return stringVal(left.value + right.value);
+      if (left.kind === "string" && right.kind === "string") {
+        if (left.value.length + right.value.length > MAX_STRING_LENGTH) {
+          throw new VelaRuntimeError("string too large", span);
+        }
+        return stringVal(left.value + right.value);
+      }
       throw binaryTypeError(op, left, right, span);
     case "sub":
     case "mul":

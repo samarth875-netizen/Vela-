@@ -32,3 +32,4 @@ configured, and recorded manually here per session.
 | 2026-12-16 | Language core | 4 | Error handling: `throw`, `try`/`catch`/`except`, `VelaThrown` in both backends, VM handler stack with break/continue cleanup, tests |
 | 2026-12-16 | Language core | 4 | Type aliases, recursive struct types (two-phase declaration), post-if nil narrowing, stdlib growth (strings, collections, math, seeded RNG) |
 | 2026-12-16 | Runtime & process | 2 | Stack-overflow guard in both backends, benchmark harness (interp vs VM), CI workflow |
+| 2026-12-16 | Quality | 2 | Token-level mutation fuzzer, VM/interp step limits, string/array resource caps, parser progress guards (OOM fix) |
