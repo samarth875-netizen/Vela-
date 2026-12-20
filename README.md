@@ -97,7 +97,7 @@ Standard library builtins: `print`, `len`, `str`, `abs`, `assert`, `upper`,
 The website and in-browser playground live in the sibling `Vela-Web`
 repository: static HTML/CSS plus the real compiler and VM bundled for the
 browser. `npm run build` there produces an uploadable `public/` folder;
-`netlify.toml` is configured for Netlify, and any static host works.
+`netlify.toml` is configured for vercel and any static host works.
 
 ## Language reference
 
